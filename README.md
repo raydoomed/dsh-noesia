@@ -21,7 +21,7 @@ DSH Web 插件：在会话聊天区顶部悬浮 Noesia 数字人。原生聊天�
 GitHub Release 安装：
 
 ```bash
-dsh plugin --profile desktop add https://github.com/raydoomed/dsh-noesia/releases/download/v0.1.0/dsh-noesia-0.1.0.tgz
+dsh plugin --profile desktop add https://github.com/raydoomed/dsh-noesia/releases/download/v0.1.1/dsh-noesia-0.1.1.tgz
 ```
 
 也可以在 DSH 的 **插件 → 添加插件** 里粘贴该 tarball URL。dshmarket 收录后可直接搜索 **Noesia voice companion** 安装。
@@ -100,7 +100,7 @@ npx tsc --noEmit    # 类型检查
 当前走 **GitHub Release + dshmarket 收录**，不依赖 npm：
 
 1. GitHub 仓库：`raydoomed/dsh-noesia`，包含已构建的 `lib/`、`assets/`、`cordis.patch.yml` 和清单。
-2. 打 tag `v0.1.0`，把 `npm pack` 生成的 `dsh-noesia-0.1.0.tgz` 作为 Release 附件；上面的安装命令用的就是这个 URL。
+2. 打 tag `v0.1.1`，把 `npm pack` 生成的 `dsh-noesia-0.1.1.tgz` 作为 Release 附件；上面的安装命令用的就是这个 URL。
 3. 在 dshmarket 点 **申请收录插件**，提交 GitHub 仓库/Release 来源；市场通过后用户可搜索安装。
 
 可选：如果以后注册了 npm 账号，也可以 `npm publish` 发布无 scope 的 `dsh-noesia`，但市场会自动优先使用已验证的 npm 包，不是必须。

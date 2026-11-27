@@ -6,3 +6,4 @@ verification.png
 tmp-*
 .test-*
 scripts/
+.memsearch/

@@ -1,6 +1,6 @@
 import { defineConfig } from 'tsdown'
 
-const ID = '@noesia/companion'
+const ID = 'dsh-noesia'
 const js = (): { js: string } => ({ js: '.js' })
 
 export default defineConfig([
