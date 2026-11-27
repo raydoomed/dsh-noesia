@@ -13,9 +13,9 @@ export interface AvatarLayerProps {
   readonly t: Translate
 }
 
-const EVENTS_PATH = '/noesia-companion/events'
-const STATE_PATH = '/noesia-companion/state'
-const CONTROL_PATH = '/noesia-companion/control'
+const EVENTS_PATH = '/noesia/events'
+const STATE_PATH = '/noesia/state'
+const CONTROL_PATH = '/noesia/control'
 
 type LinkState = 'opening' | 'open' | 'reconnecting' | 'closed'
 
@@ -481,7 +481,7 @@ export function AvatarLayer({ hero, children, t }: AvatarLayerProps) {
         <>
           <video
             ref={setIdleVideo}
-            src="/noesia-companion/media/idle.mp4"
+            src="/noesia/media/idle.mp4"
             autoPlay
             loop
             muted
@@ -510,7 +510,7 @@ export function AvatarLayer({ hero, children, t }: AvatarLayerProps) {
               onClick={() => { setManual('open') }}
             >
               <img
-                src="/noesia-companion/media/avatar.png"
+                src="/noesia/media/avatar.png"
                 alt=""
                 style={{ width: '100%', height: '100%', objectFit: 'cover', objectPosition: '50% 12%' }}
               />
@@ -550,7 +550,7 @@ export function AvatarLayer({ hero, children, t }: AvatarLayerProps) {
                   }}
                 >
                   <img
-                    src="/noesia-companion/media/avatar.png"
+                    src="/noesia/media/avatar.png"
                     alt=""
                     aria-hidden="true"
                     style={{

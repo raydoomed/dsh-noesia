@@ -87,7 +87,7 @@ export function ConfigPage({ forms, t }: ConfigPageProps) {
 
   const namespace = useMemo(() => {
     const rows = describeSnapshot.view?.namespaces ?? []
-    const exact = rows.find((row) => row.ns === 'include:noesia-companion' || row.ns === 'noesia-companion')
+    const exact = rows.find((row) => row.ns === 'include:noesia' || row.ns === 'noesia')
     return exact?.ns ?? rows.find((row) => row.ns.includes('noesia'))?.ns
   }, [describeSnapshot])
 

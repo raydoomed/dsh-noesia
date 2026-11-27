@@ -52,7 +52,7 @@ export function apply(ctx: Context): void {
     const forms = (configCtx as unknown as { configForms: ConfigFormsFace }).configForms
     configCtx.effect(() => rawSlots.inject('plugins.bundle.config', () => rawSlots.register({
       name: 'plugins.bundle.config',
-      key: '@noesia/companion',
+      key: 'dsh-noesia',
       locale: NS,
     }, () => <ConfigPage forms={forms ?? configForms} t={t} />)))
   })

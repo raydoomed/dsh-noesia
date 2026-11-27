@@ -9,7 +9,7 @@ import { CompanionSession } from './session.ts'
 import { serveFile } from './media.ts'
 import type { CompanionState } from './state.ts'
 
-export const name = 'noesia-companion'
+export const name = 'noesia'
 
 export const Config = Schema.object({
   viduApiKey: Schema.string().default('').description('Vidu API key, for the component avatar session.').volatile(),
@@ -25,7 +25,7 @@ export const Config = Schema.object({
 
 export const inject = ['webServer', 'connection']
 
-const BASE = '/noesia-companion'
+const BASE = '/noesia'
 const EVENTS_PATH = `${BASE}/events`
 const CONTROL_PATH = `${BASE}/control`
 const STATE_PATH = `${BASE}/state`
@@ -117,7 +117,7 @@ function textOfEvent(event: AssistantEvent): string {
 export function apply(ctx: Context, rawConfig: unknown): void {
   const config = normalizeConfig(rawConfig)
   if (!isConfigured(config)) {
-    console.warn('[noesia-companion] Vidu / DeepSeek API key 未配置：数字人保持待机，不建立会话、不出声')
+    console.warn('[noesia] Vidu / DeepSeek API key 未配置：数字人保持待机，不建立会话、不出声')
   }
 
   const sessions = new Map<string, CompanionSession>()

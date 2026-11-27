@@ -21,7 +21,7 @@ DSH Web 插件：在会话聊天区顶部悬浮 Noesia 数字人。原生聊天�
 GitHub Release 安装：
 
 ```bash
-dsh plugin --profile desktop add https://github.com/raydoomed/dsh-noesia/releases/download/v0.1.1/dsh-noesia-0.1.1.tgz
+dsh plugin --profile desktop add https://github.com/raydoomed/dsh-noesia/releases/download/v0.1.2/dsh-noesia-0.1.2.tgz
 ```
 
 也可以在 DSH 的 **插件 → 添加插件** 里粘贴该 tarball URL。dshmarket 收录后可直接搜索 **Noesia voice companion** 安装。
@@ -43,7 +43,7 @@ dsh plugin --profile desktop add https://github.com/raydoomed/dsh-noesia/release
 也可以继续在 profile 的 `cordis.patch.yml` 里覆盖：
 
 ```yaml
-- id: noesia-companion
+- id: noesia
   name: "dsh-noesia"
   config:
     viduApiKey: "<VIDU_API_KEY>"
@@ -81,8 +81,8 @@ dsh plugin --profile desktop add https://github.com/raydoomed/dsh-noesia/release
 - **会话**：默认不接通；用户点“接通”后才建立 Vidu 会话。宿主监听 `session/event` 的
   `assistant/message`，只在已接通会话里朗读；用户发新消息时向 Vidu 发 `type=7` 打断。
   插件停用/页面关闭会挂断，避免继续计费。
-- **网络接口**：SSE `/noesia-companion/events?session=...` 推状态；
-  `POST /noesia-companion/control` 控制；`/noesia-companion/media/...` 提供待机视频和形象图。
+- **网络接口**：SSE `/noesia/events?session=...` 推状态；
+  `POST /noesia/control` 控制；`/noesia/media/...` 提供待机视频和形象图。
   全部经 `ctx.connection.admit` 鉴权。
 
 ## 构建
@@ -100,7 +100,7 @@ npx tsc --noEmit    # 类型检查
 当前走 **GitHub Release + dshmarket 收录**，不依赖 npm：
 
 1. GitHub 仓库：`raydoomed/dsh-noesia`，包含已构建的 `lib/`、`assets/`、`cordis.patch.yml` 和清单。
-2. 打 tag `v0.1.1`，把 `npm pack` 生成的 `dsh-noesia-0.1.1.tgz` 作为 Release 附件；上面的安装命令用的就是这个 URL。
+2. 打 tag `v0.1.2`，把 `npm pack` 生成的 `dsh-noesia-0.1.2.tgz` 作为 Release 附件；上面的安装命令用的就是这个 URL。
 3. 在 dshmarket 点 **申请收录插件**，提交 GitHub 仓库/Release 来源；市场通过后用户可搜索安装。
 
 可选：如果以后注册了 npm 账号，也可以 `npm publish` 发布无 scope 的 `dsh-noesia`，但市场会自动优先使用已验证的 npm 包，不是必须。

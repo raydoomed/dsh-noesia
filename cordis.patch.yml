@@ -1,5 +1,5 @@
 - insert:
-    - id: noesia-companion
+    - id: noesia
       name: 'dsh-noesia'
       config:
         viduApiKey: ''
