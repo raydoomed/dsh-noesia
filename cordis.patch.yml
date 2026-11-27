@@ -1,0 +1,7 @@
+- insert:
+    - id: noesia-companion
+      name: 'dsh-noesia'
+      config:
+        viduApiKey: ''
+        deepseekApiKey: ''
+        voiceId: stella

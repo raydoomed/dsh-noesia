@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Noesia 语音伴侣",
+    "description": "在 DSH 聊天区顶部悬浮一个 Noesia 小数字人。原生聊天、输入框和语音输入完全不变：点「接通」后，Noesia 用 DeepSeek 官方 TTS 朗读已完成的助手回复，用 Vidu 组件版渲染说话画面。默认不启用，只有立绘待机，不会建立 Vidu 会话；点「挂断」回到纯立绘。在侧边栏「插件」→「Noesia 语音伴侣」页的「语音连接」里填写 Vidu 和 DeepSeek 密钥即可，保存后热更新。未配置时接通按钮不可用。Vidu 按会话计费；助手回复文本会发送给 DeepSeek TTS 和 Vidu，形象图会发送给 Vidu。停用插件只会移除悬浮层，不影响原生聊天。",
+    "detail": "docs/DETAIL.zh.md"
+  }
+}

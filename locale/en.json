@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Noesia voice companion",
+    "description": "Puts Noesia, a small floating digital human, at the top of the DSH chat area. The native chat, composer, and voice input stay unchanged: after you press Connect, Noesia reads completed assistant replies aloud through DeepSeek TTS and renders the speaking character through Vidu's component edition. She is off by default, so the idle portrait alone is shown and no Vidu session is opened until you connect; Hang up returns to the portrait. Fill the Vidu and DeepSeek keys on the plugin's page under Plugins -> Noesia voice companion -> Voice connection; they apply live. Without them the Connect button is unavailable. Vidu is billed per session; the assistant reply text is sent to DeepSeek TTS and Vidu, and the avatar image is sent to Vidu. Disabling the plugin removes the floating layer and leaves native chat untouched.",
+    "detail": "docs/DETAIL.md"
+  }
+}
