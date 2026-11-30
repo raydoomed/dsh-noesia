@@ -5,6 +5,12 @@ DSH Web 插件：在会话聊天区顶部悬浮 Noesia 数字人。原生聊天�
 1. 用 **DeepSeek 官方 TTS** 朗读已完成的助手回复；
 2. 用 **Vidu 组件版** 实时渲染口型画面。
 
+## 预览
+
+![Noesia 语音伴侣在 DSH 聊天区顶部](assets/screenshot.png)
+
+![Noesia 语音伴侣](assets/banner-dark.png)
+
 ## 使用
 
 - 进入一个**已有消息**的会话，聊天区顶部会出现悬浮的 Noesia 待机动画。
