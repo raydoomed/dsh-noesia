@@ -7,9 +7,9 @@ DSH Web 插件：在会话聊天区顶部悬浮 Noesia 数字人。原生聊天�
 
 ## 预览
 
-![Noesia 语音伴侣在 DSH 聊天区顶部](assets/screenshot.png)
-
 ![Noesia 语音伴侣](assets/banner-dark.png)
+
+![Noesia 语音伴侣在 DSH 聊天区顶部](assets/screenshot.png)
 
 ## 使用
 
