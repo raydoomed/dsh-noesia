@@ -67,6 +67,12 @@ export function normalizeConfig(raw: unknown): CompanionConfig {
   }
 }
 
-export function isConfigured(config: CompanionConfig): boolean {
-  return config.viduApiKey !== '' && config.deepseekApiKey !== ''
+/** DeepSeek TTS is the one capability every call mode needs. */
+export function hasSpeech(config: CompanionConfig): boolean {
+  return config.deepseekApiKey !== ''
+}
+
+/** The avatar mode additionally needs a Vidu key. */
+export function hasAvatar(config: CompanionConfig): boolean {
+  return hasSpeech(config) && config.viduApiKey !== ''
 }

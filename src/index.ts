@@ -1,13 +1,15 @@
+import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import Schema from '@deepseek-ai/schemastery'
-import { isConfigured, normalizeConfig } from './config.ts'
+import { hasAvatar, hasSpeech, normalizeConfig } from './config.ts'
 import { CompanionSession } from './session.ts'
+import type { VoiceClip } from './session.ts'
 import { serveFile } from './media.ts'
-import type { CompanionState } from './state.ts'
+import type { CompanionMode, CompanionState } from './state.ts'
 
 export const name = 'noesia'
 
@@ -30,6 +32,7 @@ const EVENTS_PATH = `${BASE}/events`
 const CONTROL_PATH = `${BASE}/control`
 const STATE_PATH = `${BASE}/state`
 const MEDIA_PREFIX = `${BASE}/media`
+const AUDIO_PREFIX = `${BASE}/audio`
 const EMPTY_WATCH_GRACE_MS = 10_000
 
 const IDLE_VIDEO = fileURLToPath(new URL('../assets/idle_video.mp4', import.meta.url))
@@ -116,18 +119,21 @@ function textOfEvent(event: AssistantEvent): string {
 
 export function apply(ctx: Context, rawConfig: unknown): void {
   const config = normalizeConfig(rawConfig)
-  if (!isConfigured(config)) {
-    console.warn('[noesia] Vidu / DeepSeek API key 未配置：数字人保持待机，不建立会话、不出声')
+  if (!hasSpeech(config)) {
+    console.warn('[noesia] DeepSeek API key 未配置：数字人保持待机，不建立会话、不出声')
+  } else if (!hasAvatar(config)) {
+    console.warn('[noesia] Vidu API key 未配置：数字人不可用，仍可使用语音模式')
   }
 
   const sessions = new Map<string, CompanionSession>()
   const watchers = new Map<string, Set<ServerResponse>>()
   const disposeTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  const audioClips = new Map<string, { readonly wav: Uint8Array; readonly sessionId: string }>()
 
-  const broadcast = (sessionId: string, state: CompanionState): void => {
+  const sendEvent = (sessionId: string, event: string, payload: unknown): void => {
     const peers = watchers.get(sessionId)
     if (peers === undefined || peers.size === 0) return
-    const frame = `event: state\ndata: ${JSON.stringify(state)}\n\n`
+    const frame = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`
     for (const peer of [...peers]) {
       try {
         peer.write(frame)
@@ -137,10 +143,37 @@ export function apply(ctx: Context, rawConfig: unknown): void {
     }
   }
 
+  const broadcast = (sessionId: string, state: CompanionState): void => {
+    sendEvent(sessionId, 'state', state)
+  }
+
+  const clearAudio = (sessionId: string): void => {
+    for (const [id, clip] of audioClips) {
+      if (clip.sessionId === sessionId) audioClips.delete(id)
+    }
+  }
+
+  const publishAudio = (sessionId: string, clip: VoiceClip | null): void => {
+    if (clip === null) {
+      clearAudio(sessionId)
+      sendEvent(sessionId, 'audio', { stop: true })
+      return
+    }
+    clearAudio(sessionId)
+    const id = randomUUID()
+    audioClips.set(id, { wav: clip.wav, sessionId })
+    sendEvent(sessionId, 'audio', { id, url: `${AUDIO_PREFIX}/${id}.wav` })
+  }
+
   const createSession = (sessionId: string): CompanionSession => {
     const existing = sessions.get(sessionId)
     if (existing !== undefined) return existing
-    const created = new CompanionSession(config, sessionId, (state) => { broadcast(sessionId, state) })
+    const created = new CompanionSession(
+      config,
+      sessionId,
+      (state) => { broadcast(sessionId, state) },
+      (clip) => { publishAudio(sessionId, clip) },
+    )
     sessions.set(sessionId, created)
     const timer = disposeTimers.get(sessionId)
     if (timer !== undefined) {
@@ -257,15 +290,21 @@ export function apply(ctx: Context, rawConfig: unknown): void {
         }
         const sessionId = typeof body.session === 'string' ? body.session : ''
         const action = typeof body.action === 'string' ? body.action : ''
+        const requestedMode = body.mode
         if (sessionId === '') {
           writeJson(res, 400, { error: 'session is required' })
           return
         }
+        if (requestedMode !== undefined && requestedMode !== 'vidu' && requestedMode !== 'voice') {
+          writeJson(res, 400, { error: 'mode must be vidu or voice' })
+          return
+        }
+        const mode: CompanionMode = requestedMode === 'voice' ? 'voice' : 'vidu'
         const session = createSession(sessionId)
         try {
           switch (action) {
             case 'connect':
-              await session.connect()
+              await session.connect(mode)
               break
             case 'stop':
             case 'hangup':
@@ -304,10 +343,48 @@ export function apply(ctx: Context, rawConfig: unknown): void {
       const sessionId = new URL(req.url ?? STATE_PATH, 'http://localhost').searchParams.get('session') ?? ''
       const session = sessionId === '' ? undefined : sessions.get(sessionId)
       writeJson(res, 200, {
-        configured: isConfigured(config),
+        configured: hasSpeech(config),
+        voiceReady: hasSpeech(config),
+        viduReady: hasAvatar(config),
         voiceId: config.voiceId,
         state: session?.state() ?? null,
       })
+    },
+  }))
+
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'prefix',
+    path: AUDIO_PREFIX,
+    handler: (req, res) => {
+      const rejection = rejectionOf(ctx, req)
+      if (rejection !== undefined) {
+        writeRejected(res, rejection)
+        return
+      }
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        writeJson(res, 405, { error: 'method not allowed' })
+        return
+      }
+      const pathname = new URL(req.url ?? '/', 'http://localhost').pathname
+      const match = /^\/noesia\/audio\/([0-9a-f-]+)\.wav$/.exec(pathname)
+      if (match === null) {
+        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
+        res.end('not found\n')
+        return
+      }
+      const clip = audioClips.get(match[1] as string)
+      if (clip === undefined) {
+        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
+        res.end('not found\n')
+        return
+      }
+      res.writeHead(200, {
+        'content-type': 'audio/wav',
+        'content-length': clip.wav.byteLength,
+        'cache-control': 'no-store',
+      })
+      if (req.method === 'HEAD') res.end()
+      else res.end(Buffer.from(clip.wav))
     },
   }))
 
@@ -382,6 +459,7 @@ export function apply(ctx: Context, rawConfig: unknown): void {
       }
     }
     watchers.clear()
+    audioClips.clear()
     for (const session of sessions.values()) void session.dispose()
     sessions.clear()
   })

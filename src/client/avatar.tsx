@@ -16,8 +16,32 @@ export interface AvatarLayerProps {
 const EVENTS_PATH = '/noesia/events'
 const STATE_PATH = '/noesia/state'
 const CONTROL_PATH = '/noesia/control'
+const MODE_KEY = 'noesia-call-mode'
 
 type LinkState = 'opening' | 'open' | 'reconnecting' | 'closed'
+type CallMode = 'vidu' | 'voice'
+
+interface AudioCue {
+  readonly seq: number
+  readonly stop: boolean
+  readonly url?: string
+}
+
+function readMode(): CallMode {
+  try {
+    return window.localStorage.getItem(MODE_KEY) === 'voice' ? 'voice' : 'vidu'
+  } catch {
+    return 'vidu'
+  }
+}
+
+function writeMode(mode: CallMode): void {
+  try {
+    window.localStorage.setItem(MODE_KEY, mode)
+  } catch {
+    /* preference is optional */
+  }
+}
 
 interface ChatRect {
   readonly top: number
@@ -28,14 +52,18 @@ interface ChatRect {
 interface CompanionFeed {
   readonly state: CompanionState | null
   readonly link: LinkState
+  readonly audio: AudioCue | null
 }
 
 function useCompanion(sessionId: string | undefined): CompanionFeed {
   const [state, setState] = useState<CompanionState | null>(null)
   const [link, setLink] = useState<LinkState>('opening')
+  const [audio, setAudio] = useState<AudioCue | null>(null)
+  const audioSeq = useRef(0)
 
   useEffect(() => {
     setState(null)
+    setAudio(null)
     if (sessionId === undefined || sessionId === '') {
       setLink('closed')
       return
@@ -50,13 +78,29 @@ function useCompanion(sessionId: string | undefined): CompanionFeed {
         /* ignore malformed frame */
       }
     }
+    const onAudio = (event: MessageEvent): void => {
+      if (typeof event.data !== 'string') return
+      try {
+        const body = JSON.parse(event.data) as { stop?: boolean; url?: string }
+        audioSeq.current += 1
+        setAudio({
+          seq: audioSeq.current,
+          stop: body.stop === true,
+          url: typeof body.url === 'string' ? body.url : undefined,
+        })
+      } catch {
+        /* ignore malformed frame */
+      }
+    }
     source.addEventListener('state', onState as EventListener)
+    source.addEventListener('audio', onAudio as EventListener)
     source.addEventListener('open', () => { setLink('open') })
     source.addEventListener('error', () => {
       setLink(source.readyState === EventSource.CONNECTING ? 'reconnecting' : 'closed')
     })
     return () => {
       source.removeEventListener('state', onState as EventListener)
+      source.removeEventListener('audio', onAudio as EventListener)
       source.close()
     }
   }, [sessionId])
@@ -71,6 +115,8 @@ function useCompanion(sessionId: string | undefined): CompanionFeed {
         if (!response.ok || stopped) return
         const body = await response.json() as {
           configured?: boolean
+          voiceReady?: boolean
+          viduReady?: boolean
           voiceId?: string
           state?: CompanionState | null
         }
@@ -78,9 +124,14 @@ function useCompanion(sessionId: string | undefined): CompanionFeed {
         if (body.state !== null && body.state !== undefined) {
           setState(body.state)
         } else if (body.configured !== undefined) {
+          const voiceReady = body.voiceReady ?? body.configured === true
+          const viduReady = body.viduReady ?? false
           setState((previous) => previous ?? {
             sessionId,
-            configured: body.configured === true,
+            configured: voiceReady || viduReady,
+            voiceReady,
+            viduReady,
+            mode: null,
             phase: 'idle',
             speaking: false,
             voiceId: body.voiceId ?? 'stella',
@@ -102,7 +153,7 @@ function useCompanion(sessionId: string | undefined): CompanionFeed {
     }
   }, [sessionId, link])
 
-  return { state, link }
+  return { state, link, audio }
 }
 
 function useSessionId(anchorElement: HTMLSpanElement | null): string | undefined {
@@ -205,11 +256,11 @@ function useReservedSpace(anchor: HTMLSpanElement | null, height: number): void 
   }, [anchor, height])
 }
 
-async function control(sessionId: string, action: string): Promise<void> {
+async function control(sessionId: string, action: string, mode?: CallMode): Promise<void> {
   const response = await fetch(CONTROL_PATH, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ session: sessionId, action }),
+    body: JSON.stringify(mode === undefined ? { session: sessionId, action } : { session: sessionId, action, mode }),
   })
   if (!response.ok) {
     const body = await response.text().catch(() => '')
@@ -219,7 +270,7 @@ async function control(sessionId: string, action: string): Promise<void> {
 
 function statusText(state: CompanionState | null, link: LinkState, t: Translate): string {
   if (state === null) return link === 'reconnecting' ? t('status.connecting') : t('status.idle')
-  if (!state.configured) return t('status.unconfigured')
+  if (!state.voiceReady && !state.viduReady) return t('status.unconfigured')
   if (state.error !== null && !state.speaking) return `${t('status.error')}: ${state.error}`
   if (state.phase === 'idle') {
     if (state.billed !== null) return t('status.billed', { seconds: Math.round(state.billed) })
@@ -227,7 +278,7 @@ function statusText(state: CompanionState | null, link: LinkState, t: Translate)
   }
   if (state.speaking) return t('status.speaking')
   if (state.phase === 'connecting') return t('status.connecting')
-  if (state.phase === 'live') return t('status.live')
+  if (state.phase === 'live') return state.mode === 'voice' ? t('status.voice') : t('status.live')
   if (state.billed !== null) return t('status.billed', { seconds: Math.round(state.billed) })
   return t('status.idle')
 }
@@ -278,6 +329,16 @@ const STYLE = `
 .noesia-btn:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .noesia-btn[disabled] { opacity: 0.35; cursor: default; transform: none; }
 .noesia-btn-danger { color: var(--dsw-alias-state-error-primary); }
+.noesia-menu-item {
+  width: 100%; padding: 7px 9px; border: 0; border-radius: 9px;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 1px;
+  background: transparent; color: var(--dsw-alias-label-primary);
+  font: inherit; text-align: left; cursor: pointer;
+}
+.noesia-menu-item small { color: var(--dsw-alias-label-secondary); font-size: 10px; line-height: 14px; }
+.noesia-menu-item:hover:not([disabled]) { background: color-mix(in srgb, var(--dsw-alias-bg-layer-1) 70%, var(--dsw-alias-brand-primary) 30%); }
+.noesia-menu-item[data-current="true"] { color: var(--dsw-alias-brand-primary); }
+.noesia-menu-item[disabled] { opacity: 0.38; cursor: default; }
 .noesia-bubble:hover { transform: scale(1.04); }
 .noesia-pulse { animation: noesia-pulse 2.4s ease-in-out infinite; }
 .noesia-in { animation: noesia-in 220ms ease-out both; }
@@ -296,6 +357,10 @@ export function AvatarLayer({ hero, children, t }: AvatarLayerProps) {
   const rect = useChatRect(anchor, hidden)
   const feed = useCompanion(hidden ? undefined : sessionId)
   const state = feed.state
+  const [mode, setMode] = useState<CallMode>(readMode)
+  const [modeMenu, setModeMenu] = useState(false)
+  const [voiceBlocked, setVoiceBlocked] = useState(false)
+  const voiceAudio = useRef<HTMLAudioElement | null>(null)
   const [manual, setManual] = useState<'open' | 'closed' | null>(null)
   const [idleVideo, setIdleVideo] = useState<HTMLVideoElement | null>(null)
   const [idleDrawn, setIdleDrawn] = useState(false)
@@ -313,7 +378,7 @@ export function AvatarLayer({ hero, children, t }: AvatarLayerProps) {
     }
   }, [])
 
-  const rtc = useViduRtc(state?.rtc ?? null)
+  const rtc = useViduRtc(state?.mode === 'vidu' ? state.rtc : null)
 
   useEffect(() => {
     if (idleVideo === null) return
@@ -334,30 +399,72 @@ export function AvatarLayer({ hero, children, t }: AvatarLayerProps) {
     }
   }, [state?.error])
 
+  useEffect(() => {
+    const cue = feed.audio
+    if (cue === null) return
+    if (cue.stop) {
+      voiceAudio.current?.pause()
+      setVoiceBlocked(false)
+      return
+    }
+    if (cue.url === undefined) return
+    const audio = voiceAudio.current ?? new Audio()
+    voiceAudio.current = audio
+    audio.pause()
+    audio.src = cue.url
+    audio.onended = () => { setVoiceBlocked(false) }
+    void audio.play().then(() => { setVoiceBlocked(false) }).catch(() => { setVoiceBlocked(true) })
+  }, [feed.audio])
+
+  useEffect(() => () => {
+    voiceAudio.current?.pause()
+    voiceAudio.current = null
+  }, [])
+
+  useEffect(() => {
+    if (state?.mode === 'voice' && state.phase !== 'idle') return
+    voiceAudio.current?.pause()
+    setVoiceBlocked(false)
+  }, [state?.mode, state?.phase])
+
   const collapsed = manual === 'closed'
   const narrow = rect !== null && rect.width < 560
   const stageHeight = narrow ? 120 : 148
   useReservedSpace(anchor, hidden || collapsed || rect === null ? 0 : stageHeight + 12)
   const accent = 'var(--dsw-alias-brand-primary)'
 
-  const connect = async (): Promise<void> => {
+  const connect = async (selected: CallMode): Promise<void> => {
     if (sessionId === undefined) return
     setActionError(null)
     try {
-      await control(sessionId, 'connect')
+      await control(sessionId, 'connect', selected)
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error))
     }
   }
 
+  const chooseMode = (next: CallMode): void => {
+    setMode(next)
+    writeMode(next)
+    setModeMenu(false)
+    void connect(next)
+  }
+
   const stop = async (): Promise<void> => {
     if (sessionId === undefined) return
     setActionError(null)
+    setModeMenu(false)
     try {
       await control(sessionId, 'stop')
     } catch (error) {
       setActionError(error instanceof Error ? error.message : String(error))
     }
+  }
+
+  const playVoice = (): void => {
+    const audio = voiceAudio.current
+    if (audio === null) return
+    void audio.play().then(() => { setVoiceBlocked(false) }).catch(() => { setVoiceBlocked(true) })
   }
 
   const playRtc = (): void => {
@@ -444,7 +551,7 @@ export function AvatarLayer({ hero, children, t }: AvatarLayerProps) {
     }
   }, [rect])
 
-  const videoNote = state?.phase === 'live'
+  const videoNote = state?.mode === 'vidu' && state.phase === 'live'
     ? state.rtc === null
       ? t('status.videoUnavailable')
       : rtc.error !== null
@@ -459,8 +566,10 @@ export function AvatarLayer({ hero, children, t }: AvatarLayerProps) {
     : videoNote !== null
       ? (speaking ? `${t('status.speaking')} · ${videoNote}` : videoNote)
       : statusText(state, feed.link, t)
-  const canConnect = state === null || (state.configured && state.phase === 'idle')
+  const canConnect = state === null || (state.phase === 'idle' && (state.voiceReady || state.viduReady))
   const canHangup = state !== null && (state.phase === 'live' || state.phase === 'connecting' || state.speaking)
+  const modeReady = (candidate: CallMode): boolean => state === null
+    || (candidate === 'voice' ? state.voiceReady : state.viduReady)
   const errorTitle = actionError ?? ((state?.phase === 'live' && rtc.error !== null
     ? rtc.error
     : state?.phase === 'live' && state.rtc === null
@@ -574,6 +683,18 @@ export function AvatarLayer({ hero, children, t }: AvatarLayerProps) {
                       />
                     </div>
                   ) : null}
+                  {voiceBlocked ? (
+                    <button
+                      type="button"
+                      className="noesia-btn"
+                      onClick={playVoice}
+                      title={t('action.play')}
+                      aria-label={t('action.play')}
+                      style={{ position: 'absolute', left: '50%', bottom: 12, transform: 'translateX(-50%)' }}
+                    >
+                      <SpeakerIcon off={false} />
+                    </button>
+                  ) : null}
                   {rtc.audioBlocked ? (
                     <button
                       type="button"
@@ -611,17 +732,58 @@ export function AvatarLayer({ hero, children, t }: AvatarLayerProps) {
                   alignSelf: 'center', pointerEvents: 'auto',
                 }}
               >
-                <button
-                  type="button"
-                  className="noesia-btn"
-                  disabled={!canConnect}
-                  onClick={() => { void connect() }}
-                  title={t('action.connect')}
-                  aria-label={t('action.connect')}
-                  data-noesia="connect"
-                >
-                  <SpeakerIcon off={false} />
-                </button>
+                <div style={{ position: 'relative', display: 'flex' }} data-noesia="mode-picker">
+                  <button
+                    type="button"
+                    className="noesia-btn"
+                    disabled={!canConnect}
+                    onClick={() => { setModeMenu((open) => !open) }}
+                    title={t('action.connect')}
+                    aria-label={t('action.connect')}
+                    aria-expanded={modeMenu}
+                    data-noesia="connect"
+                  >
+                    <SpeakerIcon off={false} />
+                  </button>
+                  {modeMenu && canConnect ? (
+                    <div
+                      className="noesia-menu"
+                      role="menu"
+                      aria-label={t('mode.choose')}
+                      data-noesia="mode-menu"
+                      style={{
+                        position: 'absolute', left: 42, top: 0, width: 172, padding: 6,
+                        display: 'flex', flexDirection: 'column', gap: 4, zIndex: 50,
+                        borderRadius: 14, border: '1px solid var(--dsw-alias-border-l1)',
+                        background: 'var(--dsw-alias-bg-layer-1)',
+                        boxShadow: '0 12px 30px rgba(15, 18, 25, 0.18)',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="noesia-menu-item"
+                        role="menuitem"
+                        data-current={mode === 'vidu' ? 'true' : undefined}
+                        disabled={!modeReady('vidu')}
+                        onClick={() => { chooseMode('vidu') }}
+                      >
+                        <span>{t('mode.vidu')}</span>
+                        <small>{t('mode.viduHint')}</small>
+                      </button>
+                      <button
+                        type="button"
+                        className="noesia-menu-item"
+                        role="menuitem"
+                        data-current={mode === 'voice' ? 'true' : undefined}
+                        disabled={!modeReady('voice')}
+                        onClick={() => { chooseMode('voice') }}
+                      >
+                        <span>{t('mode.voice')}</span>
+                        <small>{t('mode.voiceHint')}</small>
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
                 <button
                   type="button"
                   className="noesia-btn noesia-btn-danger"

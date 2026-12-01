@@ -1,14 +1,24 @@
 import type { CompanionConfig } from './config.ts'
-import { isConfigured } from './config.ts'
+import { hasAvatar, hasSpeech } from './config.ts'
 import { createLive, readBilling, ViduStream } from './vidu.ts'
 import { chunkForSpeech, sanitizeForSpeech, synthesize } from './tts.ts'
-import type { CompanionPhase, CompanionState } from './state.ts'
+import { wavFromPcm } from './wav.ts'
+import type { CompanionMode, CompanionPhase, CompanionState } from './state.ts'
 
 const MAX_SPEECH_MS = 120_000
+const PCM_BYTES_PER_MS = 48
 
 interface Job {
   readonly text: string
 }
+
+export interface VoiceClip {
+  readonly wav: Uint8Array
+  readonly durationMs: number
+}
+
+/** `null` tells the browser to stop whatever voice clip it is playing. */
+export type AudioPublisher = (clip: VoiceClip | null) => void
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -24,11 +34,26 @@ function abortError(): Error {
   return error
 }
 
+function waitFor(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (signal.aborted) {
+      resolve()
+      return
+    }
+    const timer = setTimeout(resolve, ms)
+    signal.addEventListener('abort', () => {
+      clearTimeout(timer)
+      resolve()
+    }, { once: true })
+  })
+}
+
 export type StatePublisher = (state: CompanionState) => void
 
 export class CompanionSession {
   private phase: CompanionPhase = 'idle'
   private enabled = false
+  private mode: CompanionMode = 'vidu'
   private speaking = false
   private error: string | null = null
   private billed: number | null = null
@@ -49,10 +74,19 @@ export class CompanionSession {
     private readonly config: CompanionConfig,
     private readonly sessionId: string,
     private readonly publish: StatePublisher,
+    private readonly publishAudio?: AudioPublisher,
   ) {}
 
+  get voiceReady(): boolean {
+    return hasSpeech(this.config)
+  }
+
+  get viduReady(): boolean {
+    return hasAvatar(this.config)
+  }
+
   get configured(): boolean {
-    return isConfigured(this.config)
+    return this.voiceReady
   }
 
   get watcherCount(): number {
@@ -70,7 +104,10 @@ export class CompanionSession {
   state(): CompanionState {
     return {
       sessionId: this.sessionId,
-      configured: this.configured,
+      configured: this.voiceReady || this.viduReady,
+      voiceReady: this.voiceReady,
+      viduReady: this.viduReady,
+      mode: this.enabled ? this.mode : null,
       phase: this.phase,
       speaking: this.speaking,
       voiceId: this.config.voiceId,
@@ -86,7 +123,7 @@ export class CompanionSession {
   }
 
   enqueue(rawText: string): void {
-    if (this.disposed || !this.configured || !this.enabled) return
+    if (this.disposed || !this.voiceReady || !this.enabled) return
     const text = sanitizeForSpeech(rawText).slice(0, this.config.maxSpeakChars)
     if (text === '') return
     this.error = null
@@ -94,10 +131,21 @@ export class CompanionSession {
     void this.pump()
   }
 
-  async connect(): Promise<void> {
+  async connect(mode: CompanionMode = 'vidu'): Promise<void> {
+    if (this.disposed) {
+      this.publish(this.state())
+      return
+    }
+    if (!this.voiceReady) throw new Error('DeepSeek TTS is not configured')
+    if (mode === 'vidu' && !this.viduReady) throw new Error('Vidu is not configured')
+    this.mode = mode
     this.enabled = true
     this.error = null
-    if (this.disposed) {
+    this.billed = null
+    if (mode === 'voice') {
+      // No Vidu session is created in this mode: only the host TTS stream is used.
+      this.rtc = null
+      this.phase = 'live'
       this.publish(this.state())
       return
     }
@@ -106,6 +154,7 @@ export class CompanionSession {
       this.publish(this.state())
     } catch (error) {
       if (isAbort(error)) return
+      this.enabled = false
       this.phase = 'idle'
       this.error = messageOf(error).slice(0, 300)
       this.publish(this.state())
@@ -126,6 +175,7 @@ export class CompanionSession {
     this.currentAbort?.abort()
     this.currentAbort = undefined
     this.queue = []
+    this.publishAudio?.(null)
     if (this.speaking) {
       this.speaking = false
       this.publish(this.state())
@@ -142,6 +192,7 @@ export class CompanionSession {
     this.queue = []
     this.enabled = false
     this.pendingUserText = undefined
+    this.publishAudio?.(null)
     const stream = this.stream
     const liveId = this.liveId
     this.stream = undefined
@@ -151,7 +202,7 @@ export class CompanionSession {
     this.phase = 'idle'
     this.publish(this.state())
     stream?.hangup()
-    if (reason !== 'muted' && reason !== 'disposed' && liveId !== undefined && this.configured) {
+    if (reason !== 'muted' && reason !== 'disposed' && liveId !== undefined && this.viduReady) {
       try {
         const seconds = await readBilling(this.config, liveId, AbortSignal.timeout(5_000))
         if (seconds !== undefined) {
@@ -186,20 +237,36 @@ export class CompanionSession {
         const abort = new AbortController()
         this.currentAbort = abort
         try {
-          const streamPromise = this.ensureLive()
-          const pcmPromise = this.synthesize(job.text, abort.signal)
-          const [stream, pcm] = await Promise.all([streamPromise, pcmPromise])
+          let pcm: Uint8Array
+          let stream: ViduStream | undefined
+          if (this.mode === 'voice') {
+            pcm = await this.synthesize(job.text, abort.signal)
+          } else {
+            const [live, speech] = await Promise.all([
+              this.ensureLive(),
+              this.synthesize(job.text, abort.signal),
+            ])
+            stream = live
+            pcm = speech
+          }
           if (generation !== this.generation || !this.enabled) continue
           if (pcm.byteLength === 0) continue
-          const capped = pcm.byteLength > MAX_SPEECH_MS * 48
-            ? pcm.subarray(0, MAX_SPEECH_MS * 48)
+          const capped = pcm.byteLength > MAX_SPEECH_MS * PCM_BYTES_PER_MS
+            ? pcm.subarray(0, MAX_SPEECH_MS * PCM_BYTES_PER_MS)
             : pcm
           this.speaking = true
           this.error = null
           this.publish(this.state())
-          const userText = this.pendingUserText
-          this.pendingUserText = undefined
-          await stream.speak(job.text, capped, abort.signal, userText)
+          if (this.mode === 'voice') {
+            const durationMs = Math.max(1, Math.ceil(capped.byteLength / PCM_BYTES_PER_MS))
+            this.publishAudio?.({ wav: wavFromPcm(capped), durationMs })
+            await waitFor(durationMs, abort.signal)
+          } else {
+            if (stream === undefined) throw new Error('Vidu stream is unavailable')
+            const userText = this.pendingUserText
+            this.pendingUserText = undefined
+            await stream.speak(job.text, capped, abort.signal, userText)
+          }
           if (generation !== this.generation) continue
           this.speaking = false
           this.publish(this.state())
@@ -283,6 +350,7 @@ export class CompanionSession {
     this.enabled = false
     this.phase = 'idle'
     this.error = reason
+    this.publishAudio?.(null)
     this.currentAbort?.abort()
     this.currentAbort = undefined
     this.publish(this.state())
@@ -303,7 +371,7 @@ export class CompanionSession {
       if (pcm.byteLength === 0) continue
       parts.push(pcm)
       total += pcm.byteLength
-      if (total >= MAX_SPEECH_MS * 48) break
+      if (total >= MAX_SPEECH_MS * PCM_BYTES_PER_MS) break
     }
     if (parts.length === 0) throw new Error('DeepSeek TTS produced no audio')
     const joined = new Uint8Array(total)
