@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { RtcCredentials } from '../vidu.ts'
 
 const ARTC_SRC = 'https://g.alicdn.com/apsara-media-box/imp-web-rtc/7.3.4/aliyun-rtc-sdk.js'
@@ -73,6 +73,7 @@ export interface RtcResult {
   readonly error: string | null
   readonly audioBlocked: boolean
   readonly play: () => void
+  readonly setAudioMuted: (mute: boolean) => void
 }
 
 /**
@@ -84,6 +85,7 @@ export function useViduRtc(rtc: RtcCredentials | null | undefined): RtcResult {
   const [joined, setJoined] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [audioBlocked, setAudioBlocked] = useState(false)
+  const engineRef = useRef<AliRtcEngineLike | null>(null)
   const key = rtc === null || rtc === undefined ? '' : `${rtc.channelId}\u0000${rtc.token}\u0000${rtc.userId}`
 
   useEffect(() => {
@@ -113,7 +115,7 @@ export function useViduRtc(rtc: RtcCredentials | null | undefined): RtcResult {
         return
       }
       // The RTC audio is the audio track of the same stream that drives the
-      // lips, so use it instead of a separately timed local WAV.
+      // lips, so use it instead of a separately timed local audio track.
       try {
         video.muted = false
       } catch {
@@ -166,6 +168,7 @@ export function useViduRtc(rtc: RtcCredentials | null | undefined): RtcResult {
         if (sdk === undefined) throw new Error('ARTC SDK unavailable')
         sdk.setLogLevel?.(0)
         engine = sdk.getInstance()
+        engineRef.current = engine
         try {
           engine.setDefaultSubscribeAllRemoteVideoStreams?.(true)
         } catch {
@@ -271,8 +274,19 @@ export function useViduRtc(rtc: RtcCredentials | null | undefined): RtcResult {
         }
       }
       engine = undefined
+      engineRef.current = null
     }
   }, [key, video])
+
+  const setAudioMuted = useCallback((mute: boolean): void => {
+    const engine = engineRef.current
+    try {
+      engine?.muteAllRemoteAudioPlaying?.(mute)
+    } catch {
+      /* older SDK */
+    }
+  }, [])
+
 
   const play = (): void => {
     if (video === null) return
@@ -287,5 +301,5 @@ export function useViduRtc(rtc: RtcCredentials | null | undefined): RtcResult {
     }
   }
 
-  return { video, setVideo, joined, error, audioBlocked, play }
+  return { video, setVideo, joined, error, audioBlocked, play, setAudioMuted }
 }

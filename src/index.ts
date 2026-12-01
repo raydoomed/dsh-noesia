@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
@@ -7,7 +6,7 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import Schema from '@deepseek-ai/schemastery'
 import { hasAvatar, hasSpeech, normalizeConfig } from './config.ts'
 import { CompanionSession } from './session.ts'
-import type { VoiceClip } from './session.ts'
+import type { PcmChunk } from './session.ts'
 import { serveFile } from './media.ts'
 import type { CompanionMode, CompanionState } from './state.ts'
 
@@ -32,7 +31,6 @@ const EVENTS_PATH = `${BASE}/events`
 const CONTROL_PATH = `${BASE}/control`
 const STATE_PATH = `${BASE}/state`
 const MEDIA_PREFIX = `${BASE}/media`
-const AUDIO_PREFIX = `${BASE}/audio`
 const EMPTY_WATCH_GRACE_MS = 10_000
 
 const IDLE_VIDEO = fileURLToPath(new URL('../assets/idle_video.mp4', import.meta.url))
@@ -128,7 +126,6 @@ export function apply(ctx: Context, rawConfig: unknown): void {
   const sessions = new Map<string, CompanionSession>()
   const watchers = new Map<string, Set<ServerResponse>>()
   const disposeTimers = new Map<string, ReturnType<typeof setTimeout>>()
-  const audioClips = new Map<string, { readonly wav: Uint8Array; readonly sessionId: string }>()
 
   const sendEvent = (sessionId: string, event: string, payload: unknown): void => {
     const peers = watchers.get(sessionId)
@@ -147,22 +144,14 @@ export function apply(ctx: Context, rawConfig: unknown): void {
     sendEvent(sessionId, 'state', state)
   }
 
-  const clearAudio = (sessionId: string): void => {
-    for (const [id, clip] of audioClips) {
-      if (clip.sessionId === sessionId) audioClips.delete(id)
-    }
-  }
-
-  const publishAudio = (sessionId: string, clip: VoiceClip | null): void => {
-    if (clip === null) {
-      clearAudio(sessionId)
-      sendEvent(sessionId, 'audio', { stop: true })
+  const publishPcm = (sessionId: string, chunk: PcmChunk | null): void => {
+    if (chunk === null) {
+      sendEvent(sessionId, 'pcm', { stop: true })
       return
     }
-    clearAudio(sessionId)
-    const id = randomUUID()
-    audioClips.set(id, { wav: clip.wav, sessionId })
-    sendEvent(sessionId, 'audio', { id, url: `${AUDIO_PREFIX}/${id}.wav` })
+    sendEvent(sessionId, 'pcm', {
+      pcm: Buffer.from(chunk.pcm).toString('base64'),
+    })
   }
 
   const createSession = (sessionId: string): CompanionSession => {
@@ -172,7 +161,7 @@ export function apply(ctx: Context, rawConfig: unknown): void {
       config,
       sessionId,
       (state) => { broadcast(sessionId, state) },
-      (clip) => { publishAudio(sessionId, clip) },
+      (chunk) => { publishPcm(sessionId, chunk) },
     )
     sessions.set(sessionId, created)
     const timer = disposeTimers.get(sessionId)
@@ -354,42 +343,6 @@ export function apply(ctx: Context, rawConfig: unknown): void {
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'prefix',
-    path: AUDIO_PREFIX,
-    handler: (req, res) => {
-      const rejection = rejectionOf(ctx, req)
-      if (rejection !== undefined) {
-        writeRejected(res, rejection)
-        return
-      }
-      if (req.method !== 'GET' && req.method !== 'HEAD') {
-        writeJson(res, 405, { error: 'method not allowed' })
-        return
-      }
-      const pathname = new URL(req.url ?? '/', 'http://localhost').pathname
-      const match = /^\/noesia\/audio\/([0-9a-f-]+)\.wav$/.exec(pathname)
-      if (match === null) {
-        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
-        res.end('not found\n')
-        return
-      }
-      const clip = audioClips.get(match[1] as string)
-      if (clip === undefined) {
-        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
-        res.end('not found\n')
-        return
-      }
-      res.writeHead(200, {
-        'content-type': 'audio/wav',
-        'content-length': clip.wav.byteLength,
-        'cache-control': 'no-store',
-      })
-      if (req.method === 'HEAD') res.end()
-      else res.end(Buffer.from(clip.wav))
-    },
-  }))
-
-  ctx.effect(() => ctx.webServer.register({
-    kind: 'prefix',
     path: MEDIA_PREFIX,
     handler: (req, res) => {
       const rejection = rejectionOf(ctx, req)
@@ -459,7 +412,6 @@ export function apply(ctx: Context, rawConfig: unknown): void {
       }
     }
     watchers.clear()
-    audioClips.clear()
     for (const session of sessions.values()) void session.dispose()
     sessions.clear()
   })

@@ -12,6 +12,8 @@ export interface CompanionState {
   readonly mode: CompanionMode | null
   readonly phase: CompanionPhase
   readonly speaking: boolean
+  /** True between a user message and the first spoken audio of the reply. */
+  readonly thinking: boolean
   readonly voiceId: string
   readonly rtc: RtcCredentials | null
   readonly billed: number | null

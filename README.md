@@ -29,7 +29,7 @@ DSH Web 插件：在会话聊天区顶部悬浮 Noesia 数字人。原生聊天�
 GitHub Release 安装：
 
 ```bash
-dsh plugin --profile desktop add https://github.com/raydoomed/dsh-noesia/releases/download/v0.1.3/dsh-noesia-0.1.3.tgz
+dsh plugin --profile desktop add https://github.com/raydoomed/dsh-noesia/releases/download/v0.1.4/dsh-noesia-0.1.4.tgz
 ```
 
 也可以在 DSH 的 **插件 → 添加插件** 里粘贴该 tarball URL。dshmarket 收录后可直接搜索 **Noesia voice companion** 安装。
@@ -83,7 +83,8 @@ DeepSeek Key 缺失时不能接通；Vidu Key 缺失时仍可使用语音模式�
 
 - **形象**：`assets/greenscreen/noesia_greenscreen.png` 作为 Vidu 输入图；
   `assets/idle_video.mp4`（H.264，兼容 Chromium）作为待机循环，Canvas2D 去绿幕后透明悬浮。
-- **音频**：DeepSeek TTS 返回 24 kHz / 16-bit / 单声道 PCM。数字人模式按 **20 ms** 帧推给 Vidu，页面直接播放 Vidu RTC 流里的音频，因此口型与声音同源；语音模式把 PCM 封装成 WAV，由宿主临时提供、页面本地播放，不建立 Vidu 会话。
+- **音频**：DeepSeek TTS 返回 24 kHz / 16-bit / 单声道 PCM。数字人模式按 **20 ms** 帧推给 Vidu，页面直接播放 Vidu RTC 流里的音频，因此口型与声音同源；语音模式把 PCM 按回复分段流式推给页面，由 Web Audio 队列直接播放，不建立 Vidu 会话。
+- **朗读内容**：DeepSeek TTS 前先清洗 Markdown，跳过代码块、表格、图片与裸链接；表格-only 回复改读“表格内容在屏幕上，请查看聊天区。”，空段直接跳过。
 - **画面**：Vidu 组件版通过托管 ARTC 频道推流；页面加载阿里云 ARTC Web SDK
   （`g.alicdn.com`），订阅远端视频后用 Canvas2D 去绿幕；去绿幕失败时回退原始 RTC 视频。
 - **会话**：默认不接通；用户点“接通”并选择模式后才开始。宿主监听 `session/event` 的
@@ -91,7 +92,7 @@ DeepSeek Key 缺失时不能接通；Vidu Key 缺失时仍可使用语音模式�
   插件停用/页面关闭会挂断，避免继续计费。
 - **网络接口**：SSE `/noesia/events?session=...` 推状态和语音片段；
   `POST /noesia/control` 控制；`/noesia/media/...` 提供待机视频和形象图；
-  `/noesia/audio/<id>.wav` 提供语音模式临时音频。全部经 `ctx.connection.admit` 鉴权。
+  `/noesia/events` 里的 `pcm` 事件提供流式语音。全部经 `ctx.connection.admit` 鉴权。
 
 ## 构建
 
@@ -108,7 +109,7 @@ npx tsc --noEmit    # 类型检查
 当前走 **GitHub Release + dshmarket 收录**，不依赖 npm：
 
 1. GitHub 仓库：`raydoomed/dsh-noesia`，包含已构建的 `lib/`、`assets/`、`cordis.patch.yml` 和清单。
-2. 打 tag `v0.1.3`，把 `npm pack` 生成的 `dsh-noesia-0.1.3.tgz` 作为 Release 附件；上面的安装命令用的就是这个 URL。
+2. 打 tag `v0.1.4`，把 `npm pack` 生成的 `dsh-noesia-0.1.4.tgz` 作为 Release 附件；上面的安装命令用的就是这个 URL。
 3. 在 dshmarket 点 **申请收录插件**，提交 GitHub 仓库/Release 来源；市场通过后用户可搜索安装。
 
 可选：如果以后注册了 npm 账号，也可以 `npm publish` 发布无 scope 的 `dsh-noesia`，但市场会自动优先使用已验证的 npm 包，不是必须。

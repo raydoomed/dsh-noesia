@@ -3,6 +3,7 @@ import type { CSSProperties, ReactNode } from 'react'
 import type { CompanionState } from '../state.ts'
 import { CanvasKeyer } from './canvas-keyer.tsx'
 import { useViduRtc } from './rtc.ts'
+import { PcmPlayer } from './pcm-player.ts'
 import type { LocaleKey } from './locales.ts'
 
 export type Translate = (key: LocaleKey, params?: Record<string, string | number>) => string
@@ -20,11 +21,11 @@ const MODE_KEY = 'noesia-call-mode'
 
 type LinkState = 'opening' | 'open' | 'reconnecting' | 'closed'
 type CallMode = 'vidu' | 'voice'
+type Presence = 'idle' | 'connecting' | 'listening' | 'thinking' | 'speaking' | 'error'
 
-interface AudioCue {
-  readonly seq: number
+interface PcmCue {
   readonly stop: boolean
-  readonly url?: string
+  readonly pcm?: string
 }
 
 function readMode(): CallMode {
@@ -52,18 +53,17 @@ interface ChatRect {
 interface CompanionFeed {
   readonly state: CompanionState | null
   readonly link: LinkState
-  readonly audio: AudioCue | null
 }
 
-function useCompanion(sessionId: string | undefined): CompanionFeed {
+function useCompanion(
+  sessionId: string | undefined,
+  onPcmCue?: (cue: PcmCue) => void,
+): CompanionFeed {
   const [state, setState] = useState<CompanionState | null>(null)
   const [link, setLink] = useState<LinkState>('opening')
-  const [audio, setAudio] = useState<AudioCue | null>(null)
-  const audioSeq = useRef(0)
 
   useEffect(() => {
     setState(null)
-    setAudio(null)
     if (sessionId === undefined || sessionId === '') {
       setLink('closed')
       return
@@ -78,32 +78,33 @@ function useCompanion(sessionId: string | undefined): CompanionFeed {
         /* ignore malformed frame */
       }
     }
-    const onAudio = (event: MessageEvent): void => {
-      if (typeof event.data !== 'string') return
+    const onPcm = (event: MessageEvent): void => {
+      if (typeof event.data !== 'string' || onPcmCue === undefined) return
       try {
-        const body = JSON.parse(event.data) as { stop?: boolean; url?: string }
-        audioSeq.current += 1
-        setAudio({
-          seq: audioSeq.current,
+        const body = JSON.parse(event.data) as {
+          stop?: boolean
+          pcm?: string
+        }
+        onPcmCue({
           stop: body.stop === true,
-          url: typeof body.url === 'string' ? body.url : undefined,
+          pcm: typeof body.pcm === 'string' ? body.pcm : undefined,
         })
       } catch {
         /* ignore malformed frame */
       }
     }
     source.addEventListener('state', onState as EventListener)
-    source.addEventListener('audio', onAudio as EventListener)
+    source.addEventListener('pcm', onPcm as EventListener)
     source.addEventListener('open', () => { setLink('open') })
     source.addEventListener('error', () => {
       setLink(source.readyState === EventSource.CONNECTING ? 'reconnecting' : 'closed')
     })
     return () => {
       source.removeEventListener('state', onState as EventListener)
-      source.removeEventListener('audio', onAudio as EventListener)
+      source.removeEventListener('pcm', onPcm as EventListener)
       source.close()
     }
-  }, [sessionId])
+  }, [sessionId, onPcmCue])
 
   useEffect(() => {
     if (sessionId === undefined || sessionId === '' || link === 'open') return
@@ -134,6 +135,7 @@ function useCompanion(sessionId: string | undefined): CompanionFeed {
             mode: null,
             phase: 'idle',
             speaking: false,
+            thinking: false,
             voiceId: body.voiceId ?? 'stella',
             rtc: null,
             billed: null,
@@ -153,7 +155,7 @@ function useCompanion(sessionId: string | undefined): CompanionFeed {
     }
   }, [sessionId, link])
 
-  return { state, link, audio }
+  return { state, link }
 }
 
 function useSessionId(anchorElement: HTMLSpanElement | null): string | undefined {
@@ -277,6 +279,7 @@ function statusText(state: CompanionState | null, link: LinkState, t: Translate)
     return t('status.idle')
   }
   if (state.speaking) return t('status.speaking')
+  if (state.thinking) return t('status.thinking')
   if (state.phase === 'connecting') return t('status.connecting')
   if (state.phase === 'live') return state.mode === 'voice' ? t('status.voice') : t('status.live')
   if (state.billed !== null) return t('status.billed', { seconds: Math.round(state.billed) })
@@ -342,10 +345,30 @@ const STYLE = `
 .noesia-bubble:hover { transform: scale(1.04); }
 .noesia-pulse { animation: noesia-pulse 2.4s ease-in-out infinite; }
 .noesia-in { animation: noesia-in 220ms ease-out both; }
+.noesia-stage { animation: noesia-breathe 5.2s ease-in-out infinite; transform-origin: 50% 70%; }
+.noesia-status-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--dsw-alias-label-secondary); opacity: .55; }
+.noesia-status-dot[data-presence="listening"] { background: var(--dsw-alias-brand-primary); opacity: .9; animation: noesia-dot 2.6s ease-in-out infinite; }
+.noesia-status-dot[data-presence="connecting"] { background: var(--dsw-alias-brand-primary); opacity: .8; animation: noesia-dot 1s ease-in-out infinite; }
+.noesia-status-dot[data-presence="thinking"] { background: #d6a347; opacity: 1; animation: noesia-dot 1.1s ease-in-out infinite; }
+.noesia-status-dot[data-presence="speaking"] { background: var(--dsw-alias-state-success-primary); opacity: 1; }
+.noesia-status-dot[data-presence="error"] { background: var(--dsw-alias-state-error-primary); opacity: 1; }
+.noesia-eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; margin-left: 1px; }
+.noesia-eq i { display: block; width: 2px; border-radius: 2px; background: currentColor; animation: noesia-eq .8s ease-in-out infinite; }
+.noesia-eq i:nth-child(2) { animation-delay: .12s; }
+.noesia-eq i:nth-child(3) { animation-delay: .24s; }
+.noesia-eq i:nth-child(4) { animation-delay: .36s; }
+.noesia-think { display: inline-flex; gap: 2px; margin-left: 1px; }
+.noesia-think i { width: 3px; height: 3px; border-radius: 50%; background: currentColor; animation: noesia-think 1.2s ease-in-out infinite; }
+.noesia-think i:nth-child(2) { animation-delay: .15s; }
+.noesia-think i:nth-child(3) { animation-delay: .3s; }
 @keyframes noesia-in { from { opacity: 0; transform: translateY(4px) translateX(-50%) scale(.98); } to { opacity: 1; transform: translateY(0) translateX(-50%) scale(1); } }
 @keyframes noesia-pulse { 0%,100% { opacity: .55; transform: scale(.98); } 50% { opacity: .95; transform: scale(1.02); } }
+@keyframes noesia-breathe { 0%,100% { transform: scale(1); } 50% { transform: scale(1.008); } }
+@keyframes noesia-dot { 0%,100% { opacity: .5; } 50% { opacity: 1; } }
+@keyframes noesia-eq { 0%,100% { height: 3px; opacity: .55; } 50% { height: 11px; opacity: 1; } }
+@keyframes noesia-think { 0%,100% { opacity: .3; transform: translateY(0); } 50% { opacity: 1; transform: translateY(-2px); } }
 @media (prefers-reduced-motion: reduce) {
-  .noesia-in, .noesia-pulse { animation: none !important; }
+  .noesia-in, .noesia-pulse, .noesia-stage, .noesia-status-dot, .noesia-eq i, .noesia-think i { animation: none !important; }
   .noesia-btn { transition: none; }
 }
 `
@@ -355,12 +378,33 @@ export function AvatarLayer({ hero, children, t }: AvatarLayerProps) {
   const sessionId = useSessionId(anchor)
   const hidden = hero || sessionId === undefined
   const rect = useChatRect(anchor, hidden)
-  const feed = useCompanion(hidden ? undefined : sessionId)
+  const [voiceBlocked, setVoiceBlocked] = useState(false)
+  const [dictating, setDictating] = useState(false)
+  const dictatingRef = useRef(false)
+  const thinkingRef = useRef(false)
+  const dictationTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pcmPlayer = useRef<PcmPlayer | null>(null)
+  const handlePcm = useCallback((cue: PcmCue): void => {
+    if (cue.stop) {
+      pcmPlayer.current?.stop()
+      return
+    }
+    const player = pcmPlayer.current ?? new PcmPlayer()
+    pcmPlayer.current = player
+    if (cue.pcm === undefined) {
+      return
+    }
+    if (dictatingRef.current) {
+      void player.suspend()
+    }
+    void player.push(cue.pcm)
+      .then(() => { setVoiceBlocked(player.suspended) })
+      .catch(() => { setVoiceBlocked(true) })
+  }, [])
+  const feed = useCompanion(hidden ? undefined : sessionId, handlePcm)
   const state = feed.state
   const [mode, setMode] = useState<CallMode>(readMode)
   const [modeMenu, setModeMenu] = useState(false)
-  const [voiceBlocked, setVoiceBlocked] = useState(false)
-  const voiceAudio = useRef<HTMLAudioElement | null>(null)
   const [manual, setManual] = useState<'open' | 'closed' | null>(null)
   const [idleVideo, setIdleVideo] = useState<HTMLVideoElement | null>(null)
   const [idleDrawn, setIdleDrawn] = useState(false)
@@ -388,10 +432,65 @@ export function AvatarLayer({ hero, children, t }: AvatarLayerProps) {
   }, [idleVideo])
 
   useEffect(() => {
-    if (rtc.video === null || !rtc.joined) return
-    rtc.video.muted = false
-    void rtc.video.play().catch(() => undefined)
-  }, [rtc.video, rtc.joined])
+    thinkingRef.current = state?.thinking === true
+  }, [state?.thinking])
+
+  useEffect(() => {
+    const finish = (active: boolean): void => {
+      if (dictationTimer.current !== null) {
+        clearTimeout(dictationTimer.current)
+        dictationTimer.current = null
+      }
+      if (active) {
+        if (!dictatingRef.current) {
+          dictatingRef.current = true
+          setDictating(true)
+          void pcmPlayer.current?.suspend()
+        }
+        return
+      }
+      if (!dictatingRef.current) return
+      if (mode === 'vidu') {
+        dictatingRef.current = false
+        setDictating(false)
+        return
+      }
+      dictationTimer.current = setTimeout(() => {
+        dictationTimer.current = null
+        if (thinkingRef.current) {
+          pcmPlayer.current?.stop()
+        } else {
+          void pcmPlayer.current?.resume()
+        }
+        dictatingRef.current = false
+        setDictating(false)
+      }, 900)
+    }
+
+    const read = (): void => {
+      const marker = document.querySelector<HTMLElement>('[data-voice-activity]')
+      const phase = marker?.dataset.voiceActivity ?? 'idle'
+      finish(phase === 'recording' || phase === 'transcribing')
+    }
+    const observer = new MutationObserver(read)
+    observer.observe(document.body, {
+      attributes: true,
+      attributeFilter: ['data-voice-activity'],
+      childList: true,
+      subtree: true,
+    })
+    read()
+    return () => {
+      observer.disconnect()
+      if (dictationTimer.current !== null) clearTimeout(dictationTimer.current)
+      dictationTimer.current = null
+    }
+  }, [mode])
+
+  useEffect(() => {
+    if (!rtc.joined) return
+    rtc.setAudioMuted(dictating)
+  }, [rtc.joined, rtc.setAudioMuted, dictating])
 
   useEffect(() => {
     if (state?.error !== null && state?.error !== undefined) {
@@ -399,31 +498,14 @@ export function AvatarLayer({ hero, children, t }: AvatarLayerProps) {
     }
   }, [state?.error])
 
-  useEffect(() => {
-    const cue = feed.audio
-    if (cue === null) return
-    if (cue.stop) {
-      voiceAudio.current?.pause()
-      setVoiceBlocked(false)
-      return
-    }
-    if (cue.url === undefined) return
-    const audio = voiceAudio.current ?? new Audio()
-    voiceAudio.current = audio
-    audio.pause()
-    audio.src = cue.url
-    audio.onended = () => { setVoiceBlocked(false) }
-    void audio.play().then(() => { setVoiceBlocked(false) }).catch(() => { setVoiceBlocked(true) })
-  }, [feed.audio])
-
   useEffect(() => () => {
-    voiceAudio.current?.pause()
-    voiceAudio.current = null
+    pcmPlayer.current?.close()
+    pcmPlayer.current = null
   }, [])
 
   useEffect(() => {
     if (state?.mode === 'voice' && state.phase !== 'idle') return
-    voiceAudio.current?.pause()
+    pcmPlayer.current?.stop()
     setVoiceBlocked(false)
   }, [state?.mode, state?.phase])
 
@@ -447,6 +529,15 @@ export function AvatarLayer({ hero, children, t }: AvatarLayerProps) {
     setMode(next)
     writeMode(next)
     setModeMenu(false)
+    if (next === 'voice') {
+      // Unlock the audio context inside the click gesture; later PCM chunks can
+      // arrive long after the transient user activation has expired.
+      const player = pcmPlayer.current ?? new PcmPlayer()
+      pcmPlayer.current = player
+      void player.start()
+        .then(() => { setVoiceBlocked(false) })
+        .catch(() => { setVoiceBlocked(true) })
+    }
     void connect(next)
   }
 
@@ -462,9 +553,9 @@ export function AvatarLayer({ hero, children, t }: AvatarLayerProps) {
   }
 
   const playVoice = (): void => {
-    const audio = voiceAudio.current
-    if (audio === null) return
-    void audio.play().then(() => { setVoiceBlocked(false) }).catch(() => { setVoiceBlocked(true) })
+    const player = pcmPlayer.current
+    if (player === null) return
+    void player.resume().then(() => { setVoiceBlocked(false) }).catch(() => { setVoiceBlocked(true) })
   }
 
   const playRtc = (): void => {
@@ -568,6 +659,17 @@ export function AvatarLayer({ hero, children, t }: AvatarLayerProps) {
       : statusText(state, feed.link, t)
   const canConnect = state === null || (state.phase === 'idle' && (state.voiceReady || state.viduReady))
   const canHangup = state !== null && (state.phase === 'live' || state.phase === 'connecting' || state.speaking)
+  const presence: Presence = actionError !== null || (state !== null && state.error !== null && !state.speaking)
+    ? 'error'
+    : state?.phase === 'connecting'
+      ? 'connecting'
+      : state?.speaking === true
+        ? 'speaking'
+        : state?.thinking === true
+          ? 'thinking'
+          : state?.phase === 'live'
+            ? 'listening'
+            : 'idle'
   const modeReady = (candidate: CallMode): boolean => state === null
     || (candidate === 'voice' ? state.voiceReady : state.viduReady)
   const errorTitle = actionError ?? ((state?.phase === 'live' && rtc.error !== null
@@ -644,6 +746,7 @@ export function AvatarLayer({ hero, children, t }: AvatarLayerProps) {
               data-noesia="overlay"
             >
               <div
+                className="noesia-stage"
                 style={{
                   position: 'relative',
                   height: '100%',
@@ -712,17 +815,30 @@ export function AvatarLayer({ hero, children, t }: AvatarLayerProps) {
                   title={errorTitle}
                   style={{
                     position: 'absolute', left: '50%', bottom: -2, transform: 'translateX(-50%)',
-                    maxWidth: 220, padding: '2px 9px', borderRadius: 999,
+                    maxWidth: 250, padding: '2px 9px', borderRadius: 999,
+                    display: 'flex', alignItems: 'center', gap: 5,
                     background: 'color-mix(in srgb, var(--dsw-alias-bg-layer-1) 90%, transparent)',
                     border: '1px solid var(--dsw-alias-border-l1)',
                     color: state?.error !== null && state?.error !== undefined || actionError !== null ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-label-secondary)',
                     fontSize: 11, lineHeight: '16px', whiteSpace: 'nowrap',
-                    overflow: 'hidden', textOverflow: 'ellipsis',
+                    overflow: 'hidden',
                     backdropFilter: 'blur(8px)',
                   }}
                   data-noesia="status"
+                  data-presence={presence}
                 >
-                  {status}
+                  <span className="noesia-status-dot" data-presence={presence} aria-hidden="true" />
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{status}</span>
+                  {presence === 'speaking' ? (
+                    <span className="noesia-eq" aria-hidden="true">
+                      <i /><i /><i /><i />
+                    </span>
+                  ) : null}
+                  {presence === 'thinking' ? (
+                    <span className="noesia-think" aria-hidden="true">
+                      <i /><i /><i />
+                    </span>
+                  ) : null}
                 </div>
               </div>
 
