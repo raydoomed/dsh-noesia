@@ -5,6 +5,10 @@
   "description": "Noesia: a floating voice companion in the DSH chat area (Vidu component avatar + DeepSeek TTS).",
   "license": "MIT",
   "author": "Noesia",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/raydoomed/dsh-noesia.git"
+  },
   "keywords": [
     "dsh",
     "dsh-plugin",
