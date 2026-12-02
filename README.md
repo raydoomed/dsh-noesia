@@ -26,13 +26,15 @@ DSH Web 插件：在会话聊天区顶部悬浮 Noesia 数字人。原生聊天�
 
 ## 安装
 
-GitHub Release 安装：
+已发布到 npm，包名 `dsh-noesia`：
 
 ```bash
-dsh plugin --profile desktop add https://github.com/raydoomed/dsh-noesia/releases/download/v0.1.5/dsh-noesia-0.1.5.tgz
+dsh plugin --profile web add dsh-noesia
 ```
 
-也可以在 DSH 的 **插件 → 添加插件** 里粘贴该 tarball URL。dshmarket 收录后可直接搜索 **Noesia voice companion** 安装。
+也可以在 DSH 的 **插件 → 添加插件** 里搜索 **dsh-noesia**；在 dshmarket 里搜 **Noesia** 也能找到。
+
+需要 DSH `0.2.2-rc.5` 或更高的 `0.2.x` 版本。
 
 ## 配置
 
@@ -94,35 +96,11 @@ DeepSeek Key 缺失时不能接通；Vidu Key 缺失时仍可使用语音模式�
   `POST /noesia/control` 控制；`/noesia/media/...` 提供待机视频和形象图；
   `/noesia/events` 里的 `pcm` 事件提供流式语音。全部经 `ctx.connection.admit` 鉴权。
 
-## 构建
-
-```bash
-npm install
-npx tsdown          # lib/index.js（host, esm）+ lib/client.js（浏览器 bundle）
-npx tsc --noEmit    # 类型检查
-```
-
-`lib/client.js` 必须保持 `window.__ModuleLoader__.load({ id, factory })` 外壳，由 `tsdown.config.ts` 注入。
-
-## 发布
-
-当前走 **GitHub Release + dshmarket 收录**，不依赖 npm：
-
-1. GitHub 仓库：`raydoomed/dsh-noesia`，包含已构建的 `lib/`、`assets/`、`cordis.patch.yml` 和清单。
-2. 打 tag `v0.1.5`，把 `npm pack` 生成的 `dsh-noesia-0.1.5.tgz` 作为 Release 附件；上面的安装命令用的就是这个 URL。
-3. 在 dshmarket 点 **申请收录插件**，提交 GitHub 仓库/Release 来源；市场通过后用户可搜索安装。
-
-可选：如果以后注册了 npm 账号，也可以 `npm publish` 发布无 scope 的 `dsh-noesia`，但市场会自动优先使用已验证的 npm 包，不是必须。
-
-当前本地 profile 已改为 `dsh-noesia` 开发链接；普通用户安装的是 GitHub Release 里的 `dsh-noesia` 包。
-
 ## 许可
 
 - **代码**：MIT，见 [LICENSE](LICENSE)。
 - **形象资源**：`assets/` 和 `icon.png` 只授权随本插件使用，不授权单独提取、二次分发或作为其他产品的角色素材，见 [NOTICE.md](NOTICE.md)。
 - 绿色背景形象图保留 TC260 AIGC 标识；它不包含任何终端用户信息。
-
-如果你的本意是让其他项目也能复用这个角色形象，需要在发布前把 `NOTICE.md` 改成明确的素材许可；否则请保持默认的“仅随插件使用”。
 
 ## 已知限制
 
