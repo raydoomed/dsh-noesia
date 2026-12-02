@@ -160,6 +160,10 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
+function delay(ms: number): Promise<void> {
+  return new Promise<void>((resolve) => { setTimeout(resolve, Math.max(0, ms)) })
+}
+
 export class ViduStream {
   private socket: WebSocket | undefined
   private ready = false
@@ -168,6 +172,11 @@ export class ViduStream {
   private seq = 0
   private generation = 0
   private speaking = false
+  private speechQueue: Uint8Array[] = []
+  private speechBytes = 0
+  private speechDone = true
+  private speechGeneration = 0
+  private writer: Promise<void> | undefined
   private silenceTimer: ReturnType<typeof setInterval> | undefined
   private attempts = 0
   private retryTimer: ReturnType<typeof setTimeout> | undefined
@@ -366,14 +375,21 @@ export class ViduStream {
     this.silenceTimer.unref?.()
   }
 
-  async speak(text: string, pcm: Uint8Array, signal: AbortSignal, userText?: string): Promise<void> {
+  /** Start one spoken reply. Text signals go out before any audio; PCM can
+   *  then be appended as the TTS stream produces it. */
+  async beginSpeech(text: string, signal: AbortSignal, userText?: string): Promise<void> {
     if (!this.isReady) throw new Error('Vidu stream is not ready')
     this.speaking = true
     const generation = ++this.generation
+    this.speechGeneration = generation
+    this.speechQueue = []
+    this.speechBytes = 0
+    this.speechDone = false
     try {
       // The renderer waits for an audio stream before it starts the video; a
       // short silent lead also prevents the first spoken phoneme being dropped.
       await this.prime(0.2, signal)
+      if (this.closed || generation !== this.generation) return
       if (userText !== undefined && userText.trim() !== '') this.notifyUser(userText)
       this.sendJson({
         type: 10,
@@ -389,26 +405,84 @@ export class ViduStream {
         },
       })
       await sleep(80, signal)
-      const started = performance.now()
-      for (let offset = 0, index = 0; offset < pcm.byteLength; offset += FRAME_BYTES, index += 1) {
-        if (signal.aborted) throw abortError()
-        if (this.closed || generation !== this.generation) return
-        const target = started + index * FRAME_MS
-        const wait = target - performance.now()
-        if (wait > 0) await sleep(wait, signal)
-        this.sendBinary(pcm.subarray(offset, Math.min(pcm.byteLength, offset + FRAME_BYTES)))
-      }
-    } finally {
-      this.speaking = false
+      if (this.closed || generation !== this.generation) return
+      this.writer = this.writeSpeech(generation)
+    } catch (error) {
+      if (generation === this.generation) this.speaking = false
+      throw error
     }
-    if (this.closed || generation !== this.generation) return
+  }
+
+  /** Append PCM while `beginSpeech`/`endSpeech` brackets the reply. */
+  pushPcm(pcm: Uint8Array): void {
+    if (!this.speaking || this.closed || pcm.byteLength === 0) return
+    const copy = pcm.slice()
+    this.speechQueue.push(copy)
+    this.speechBytes += copy.byteLength
+  }
+
+  /** Mark the reply complete and wait until every queued frame was paced out. */
+  async endSpeech(signal: AbortSignal): Promise<void> {
+    this.speechDone = true
+    const generation = this.speechGeneration
+    const writer = this.writer
+    this.writer = undefined
+    if (writer !== undefined) await writer
+    if (this.closed || generation !== this.generation) {
+      this.speaking = false
+      return
+    }
     // Let the last action beat finish under continuous silence, then reset.
     await sleep(250, signal).catch(() => undefined)
     if (!this.closed && generation === this.generation) this.resetBaseline()
+    this.speaking = false
+  }
+
+  private async writeSpeech(generation: number): Promise<void> {
+    let nextFrameAt = performance.now()
+    const silence = new Uint8Array(FRAME_BYTES)
+    while (!this.closed && generation === this.generation) {
+      if (this.speechDone && this.speechBytes === 0) return
+      const wait = nextFrameAt - performance.now()
+      if (wait > 0) await delay(wait)
+      if (this.closed || generation !== this.generation) return
+
+      // Vidu renders continuously. If TTS is slower than real time, keep the
+      // 20 ms cadence with silence instead of starving the renderer; otherwise
+      // its video clock runs ahead of the audio and the two never re-align.
+      const frame = this.speechBytes >= FRAME_BYTES || this.speechDone
+        ? this.takeSpeechFrame()
+        : null
+      this.sendBinary(frame ?? silence)
+      nextFrameAt = Math.max(performance.now(), nextFrameAt + FRAME_MS)
+    }
+  }
+
+  private takeSpeechFrame(): Uint8Array | null {
+    if (this.speechBytes === 0) return null
+    const frame = new Uint8Array(FRAME_BYTES)
+    let filled = 0
+    while (filled < FRAME_BYTES && this.speechQueue.length > 0) {
+      const head = this.speechQueue[0] as Uint8Array
+      const take = Math.min(FRAME_BYTES - filled, head.byteLength)
+      frame.set(head.subarray(0, take), filled)
+      filled += take
+      this.speechBytes -= take
+      if (take === head.byteLength) {
+        this.speechQueue.shift()
+      } else {
+        this.speechQueue[0] = head.subarray(take)
+      }
+    }
+    return filled === 0 ? null : frame
   }
 
   interrupt(): void {
     this.generation += 1
+    this.speaking = false
+    this.speechDone = true
+    this.speechQueue = []
+    this.speechBytes = 0
     this.sendJson({
       type: 7,
       live_id: this.live.liveId,
@@ -435,6 +509,10 @@ export class ViduStream {
   close(): void {
     this.closed = true
     this.intentional = true
+    this.speaking = false
+    this.speechDone = true
+    this.speechQueue = []
+    this.speechBytes = 0
     if (this.silenceTimer !== undefined) clearInterval(this.silenceTimer)
     this.silenceTimer = undefined
     if (this.retryTimer !== undefined) clearTimeout(this.retryTimer)

@@ -1,7 +1,7 @@
 import type { CompanionConfig } from './config.ts'
 import { hasAvatar, hasSpeech } from './config.ts'
 import { createLive, readBilling, ViduStream } from './vidu.ts'
-import { chunkForSpeech, sanitizeForSpeech, streamSynthesize, synthesize } from './tts.ts'
+import { chunkForSpeech, sanitizeForSpeech, streamSynthesize } from './tts.ts'
 import type { CompanionMode, CompanionPhase, CompanionState } from './state.ts'
 
 const MAX_SPEECH_MS = 120_000
@@ -293,8 +293,6 @@ export class CompanionSession {
         const abort = new AbortController()
         this.currentAbort = abort
         try {
-          let pcm: Uint8Array
-          let stream: ViduStream | undefined
           if (this.mode === 'voice') {
             if (this.publishPcm === undefined) throw new Error('PCM playback is not available')
             await this.speakStream(job.text, abort.signal, generation)
@@ -303,25 +301,9 @@ export class CompanionSession {
             this.publish(this.state())
             continue
           }
-          const [live, speech] = await Promise.all([
-            this.ensureLive(),
-            this.synthesize(job.text, abort.signal),
-          ])
-          stream = live
-          pcm = speech
+          const live = await this.ensureLive()
           if (generation !== this.generation || !this.enabled) continue
-          if (pcm.byteLength === 0) continue
-          const capped = pcm.byteLength > MAX_SPEECH_MS * PCM_BYTES_PER_MS
-            ? pcm.subarray(0, MAX_SPEECH_MS * PCM_BYTES_PER_MS)
-            : pcm
-          this.speaking = true
-          this.thinking = false
-          this.error = null
-          this.publish(this.state())
-          if (stream === undefined) throw new Error('Vidu stream is unavailable')
-          const userText = this.pendingUserText
-          this.pendingUserText = undefined
-          await stream.speak(job.text, capped, abort.signal, userText)
+          await this.speakVidu(live, job.text, abort.signal, generation)
           if (generation !== this.generation) continue
           this.speaking = false
           this.publish(this.state())
@@ -473,36 +455,50 @@ export class CompanionSession {
     await waitFor(Math.ceil(spokenBytes / PCM_BYTES_PER_MS) + 300, signal)
   }
 
-  private async synthesize(text: string, signal: AbortSignal): Promise<Uint8Array> {
-    const chunks = chunkForSpeech(text, VOICE_SEGMENT_CHARS)
-    const parts: Uint8Array[] = []
-    let total = 0
-    for (const chunk of chunks) {
-      let pcm: Uint8Array
+  /** Vidu input is streamed: type 9/10 first, then PCM as each TTS chunk
+   *  arrives. The stream paces frames at 20 ms and pads the final frame. */
+  private async speakVidu(
+    stream: ViduStream,
+    text: string,
+    signal: AbortSignal,
+    generation: number,
+  ): Promise<void> {
+    const userText = this.pendingUserText
+    this.pendingUserText = undefined
+    this.speaking = true
+    this.thinking = false
+    this.error = null
+    this.publish(this.state())
+    await stream.beginSpeech(text, signal, userText)
+    let spokenBytes = 0
+    for (const chunk of chunkForSpeech(text, VOICE_SEGMENT_CHARS)) {
       try {
-        pcm = await synthesize({
+        await streamSynthesize({
           apiKey: this.config.deepseekApiKey,
           text: chunk,
           voiceId: this.config.voiceId,
           url: this.config.deepseekTtsUrl,
           signal,
+        }, (pcm) => {
+          if (signal.aborted || generation !== this.generation) return
+          const remaining = MAX_SPEECH_MS * PCM_BYTES_PER_MS - spokenBytes
+          if (remaining <= 0 || pcm.byteLength === 0) return
+          const capped = pcm.byteLength > remaining ? pcm.subarray(0, remaining) : pcm
+          if (capped.byteLength === 0) return
+          spokenBytes += capped.byteLength
+          stream.pushPcm(capped)
         })
       } catch (error) {
         if (isEmptySpeech(error)) continue
         throw error
       }
-      if (pcm.byteLength === 0) continue
-      parts.push(pcm)
-      total += pcm.byteLength
-      if (total >= MAX_SPEECH_MS * PCM_BYTES_PER_MS) break
+      if (signal.aborted || generation !== this.generation) return
+      if (spokenBytes >= MAX_SPEECH_MS * PCM_BYTES_PER_MS) break
     }
-    if (parts.length === 0) throw new Error('DeepSeek TTS produced no audio')
-    const joined = new Uint8Array(total)
-    let offset = 0
-    for (const part of parts) {
-      joined.set(part, offset)
-      offset += part.byteLength
+    if (spokenBytes === 0) {
+      stream.interrupt()
+      throw new Error('DeepSeek TTS produced no audio')
     }
-    return joined
+    await stream.endSpeech(signal)
   }
 }
