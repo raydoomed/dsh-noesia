@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { RtcCredentials } from '../vidu.ts'
 
+/**
+ * The SDK reports the remote user's level as 0–100 (mean of 256 frequency
+ * bins). A single digit is the track's noise floor rather than speech.
+ */
+const SILENCE_LEVEL = 10
+
 const ARTC_SRC = 'https://g.alicdn.com/apsara-media-box/imp-web-rtc/7.3.4/aliyun-rtc-sdk.js'
 
 interface AliRtcEngineLike {
@@ -8,6 +14,7 @@ interface AliRtcEngineLike {
   setChannelProfile?(profile: string): void
   setClientRole?(role: string): void
   setDefaultSubscribeAllRemoteVideoStreams?(enable: boolean): void
+  enableAudioVolumeIndication?(interval: number): void
   subscribeAllRemoteVideoStreams?(enable: boolean): void
   joinChannel(first: unknown, second?: unknown): Promise<unknown>
   setRemoteViewConfig(element: HTMLVideoElement | null, userId: string, track: number): unknown
@@ -72,6 +79,8 @@ export interface RtcResult {
   readonly joined: boolean
   readonly error: string | null
   readonly audioBlocked: boolean
+  /** True while the remote track is actually producing sound right now. */
+  readonly audible: boolean
   readonly play: () => void
   readonly setAudioMuted: (mute: boolean) => void
 }
@@ -85,6 +94,7 @@ export function useViduRtc(rtc: RtcCredentials | null | undefined): RtcResult {
   const [joined, setJoined] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [audioBlocked, setAudioBlocked] = useState(false)
+  const [audible, setAudible] = useState(false)
   const engineRef = useRef<AliRtcEngineLike | null>(null)
   const key = rtc === null || rtc === undefined ? '' : `${rtc.channelId}\u0000${rtc.token}\u0000${rtc.userId}`
 
@@ -169,6 +179,13 @@ export function useViduRtc(rtc: RtcCredentials | null | undefined): RtcResult {
         sdk.setLogLevel?.(0)
         engine = sdk.getInstance()
         engineRef.current = engine
+        // The SDK starts a per-user level monitor only when the remote track
+        // arrives after this setting is on, so enable it before joining.
+        try {
+          engine.enableAudioVolumeIndication?.(100)
+        } catch {
+          /* older SDKs */
+        }
         try {
           engine.setDefaultSubscribeAllRemoteVideoStreams?.(true)
         } catch {
@@ -278,6 +295,44 @@ export function useViduRtc(rtc: RtcCredentials | null | undefined): RtcResult {
     }
   }, [key, video])
 
+  // Vidu's remote audio is played by an <audio> element the ARTC SDK owns
+  // internally, so sampling our own <video> element cannot observe it. The
+  // SDK's per-user level indication is the one signal that reflects what the
+  // listener actually hears; it is enabled before joining (see run()), which
+  // the SDK requires for the monitor to start when the remote track arrives.
+  useEffect(() => {
+    const engine = engineRef.current
+    if (engine === null || !joined) {
+      setAudible(false)
+      return
+    }
+    const onVolume = (...args: unknown[]): void => {
+      const levels = args[0]
+      if (!Array.isArray(levels)) return
+      let level = 0
+      for (const entry of levels) {
+        if (entry === null || typeof entry !== 'object') continue
+        const record = entry as { userId?: unknown; volume?: unknown }
+        if (record.userId === '' || record.userId === undefined) continue
+        level = Math.max(level, Number(record.volume) || 0)
+      }
+      setAudible(level > SILENCE_LEVEL)
+    }
+    try {
+      engine.on('audioVolume', onVolume)
+    } catch (error) {
+      console.warn('[noesia] audio level indication unavailable:', error instanceof Error ? error.message : String(error))
+    }
+    return () => {
+      try {
+        engine.off?.('audioVolume', onVolume)
+      } catch {
+        /* already gone */
+      }
+      setAudible(false)
+    }
+  }, [joined])
+
   const setAudioMuted = useCallback((mute: boolean): void => {
     const engine = engineRef.current
     try {
@@ -301,5 +356,5 @@ export function useViduRtc(rtc: RtcCredentials | null | undefined): RtcResult {
     }
   }
 
-  return { video, setVideo, joined, error, audioBlocked, play, setAudioMuted }
+  return { video, setVideo, joined, error, audioBlocked, audible, play, setAudioMuted }
 }

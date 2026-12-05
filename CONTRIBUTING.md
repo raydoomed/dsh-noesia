@@ -8,7 +8,12 @@
 npm install
 npx tsdown          # lib/index.js（host, esm）+ lib/client.js（浏览器 bundle）
 npx tsc --noEmit    # 类型检查
+npm test            # node:test：文本清洗/切块/截断、WAV 解码、状态文案、配置解析
 ```
+
+`.github/workflows/ci.yml` 在 push 与 PR 时跑 typecheck、测试、构建与 `npm pack --dry-run`（核对 files 白名单）。
+
+客户端按职责拆在 `src/client/`：`companion.ts`（事件流与钩子）、`widgets.tsx`（图标与状态胶囊/控制轨/气泡）、`style.ts`（注入样式）、`avatar.tsx`（舞台与状态编排），媒体与 RTC 各自独立文件。
 
 `lib/client.js` 必须保持 `window.__ModuleLoader__.load({ id, factory })` 外壳，由 `tsdown.config.ts` 注入。
 
@@ -18,7 +23,7 @@ npm 与 GitHub 同时发，两者互不替代：npm 是用户默认的安装路�
 
 ```bash
 npm version patch --no-git-tag-version   # 版本只递增，已发布的版本不可覆盖
-npx tsc --noEmit && npx tsdown
+npx tsc --noEmit && npm test && npx tsdown
 npm pack --dry-run                       # 核对 files 白名单与实际体积
 npm publish                              # 需要 2FA
 git commit -am "chore: release x.y.z"

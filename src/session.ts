@@ -1,7 +1,7 @@
 import type { CompanionConfig } from './config.ts'
 import { hasAvatar, hasSpeech } from './config.ts'
 import { createLive, readBilling, ViduStream } from './vidu.ts'
-import { chunkForSpeech, sanitizeForSpeech, streamSynthesize } from './tts.ts'
+import { chunkForSpeech, sanitizeForSpeech, streamSynthesize, truncateForSpeech } from './tts.ts'
 import type { CompanionMode, CompanionPhase, CompanionState } from './state.ts'
 
 const MAX_SPEECH_MS = 120_000
@@ -161,7 +161,7 @@ export class CompanionSession {
 
   enqueue(rawText: string): void {
     if (this.disposed || !this.voiceReady || !this.enabled) return
-    const text = sanitizeForSpeech(rawText).slice(0, this.config.maxSpeakChars)
+    const text = truncateForSpeech(sanitizeForSpeech(rawText), this.config.maxSpeakChars)
     if (text === '') {
       if (this.thinking) {
         this.thinking = false
@@ -312,6 +312,13 @@ export class CompanionSession {
           this.speaking = false
           this.thinking = false
           this.error = messageOf(error).slice(0, 300)
+          if (this.mode === 'voice' && this.enabled) {
+            // The voice call has no remote session to repair: report the failure
+            // and stay connected so the next message can try again.
+            this.queue = []
+            this.publish(this.state())
+            break
+          }
           this.phase = this.stream === undefined ? 'idle' : this.phase
           this.publish(this.state())
           await this.hangup('error')
@@ -402,6 +409,7 @@ export class CompanionSession {
   private async speakStream(text: string, signal: AbortSignal, generation: number): Promise<void> {
     const chunks = chunkForSpeech(text, VOICE_SEGMENT_CHARS)
     let started = false
+    let playbackStart = 0
     let spokenBytes = 0
     for (const chunk of chunks) {
       let tail = new Uint8Array(0)
@@ -415,6 +423,7 @@ export class CompanionSession {
         spokenBytes += capped.byteLength
         if (!started) {
           started = true
+          playbackStart = Date.now()
           this.speaking = true
           this.thinking = false
           this.error = null
@@ -452,7 +461,11 @@ export class CompanionSession {
       if (spokenBytes >= MAX_SPEECH_MS * PCM_BYTES_PER_MS) break
     }
     if (!started) throw new Error('DeepSeek TTS produced no audio')
-    await waitFor(Math.ceil(spokenBytes / PCM_BYTES_PER_MS) + 300, signal)
+    // Playback starts with the first emitted byte, not when synthesis ends:
+    // measure from playbackStart, otherwise the synthesis lead-in is added to
+    // the wait and "speaking" lingers after the audio is already gone.
+    const durationMs = Math.ceil(spokenBytes / PCM_BYTES_PER_MS) + 300
+    await waitFor(Math.max(0, durationMs - (Date.now() - playbackStart)), signal)
   }
 
   /** Vidu input is streamed: type 9/10 first, then PCM as each TTS chunk

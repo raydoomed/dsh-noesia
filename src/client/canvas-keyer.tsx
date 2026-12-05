@@ -4,6 +4,9 @@ interface CanvasKeyerProps {
   readonly video: HTMLVideoElement | null
   readonly active: boolean
   readonly onFrame?: () => void
+  /** Keying is impossible on this machine (no 2D context, or drawing keeps
+   *  failing). Callers may show the raw video instead of the keyed canvas. */
+  readonly onUnavailable?: () => void
 }
 
 /**
@@ -11,14 +14,17 @@ interface CanvasKeyerProps {
  * live path must keep working on software/RDP GPUs where a second WebGL
  * context is unavailable; the raw RTC video stays underneath as a fallback.
  */
-export function CanvasKeyer({ video, active, onFrame }: CanvasKeyerProps) {
+export function CanvasKeyer({ video, active, onFrame, onUnavailable }: CanvasKeyerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
 
   useEffect(() => {
     const canvas = canvasRef.current
     if (canvas === null || video === null) return
     const context = canvas.getContext('2d', { willReadFrequently: true })
-    if (context === null) return
+    if (context === null) {
+      onUnavailable?.()
+      return
+    }
 
     const width = 240
     const height = 320
@@ -28,6 +34,7 @@ export function CanvasKeyer({ video, active, onFrame }: CanvasKeyerProps) {
     let raf = 0
     let last = 0
     let warned = false
+    let failures = 0
 
     const draw = (): void => {
       if (disposed) return
@@ -60,12 +67,15 @@ export function CanvasKeyer({ video, active, onFrame }: CanvasKeyerProps) {
           if ((data[index + 3] as number) > 128 && red + green + blue > 90) hasContent = true
         }
         context.putImageData(image, 0, 0)
+        failures = 0
         if (hasContent) onFrame?.()
       } catch (error) {
+        failures += 1
         if (!warned) {
           warned = true
           console.warn('[noesia] canvas keyer failed:', error instanceof Error ? error.message : String(error))
         }
+        if (failures >= 30) onUnavailable?.()
       }
       raf = requestAnimationFrame(draw)
     }
@@ -76,7 +86,7 @@ export function CanvasKeyer({ video, active, onFrame }: CanvasKeyerProps) {
       cancelAnimationFrame(raf)
       context.clearRect(0, 0, width, height)
     }
-  }, [video, active, onFrame])
+  }, [video, active, onFrame, onUnavailable])
 
   return (
     <canvas

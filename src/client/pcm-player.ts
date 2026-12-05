@@ -60,9 +60,19 @@ export class PcmPlayer {
     })
     node.port.onmessage = (event) => {
       const data = event.data as { type?: string; frames?: number; token?: number } | null
-      if (data?.type !== 'consumed' || data.token !== this.token || this.stopped) return
-      this.consumedFrames += Math.max(0, data.frames ?? 0)
-      this.drain()
+      if (data?.token !== this.token || this.stopped) return
+      if (data.type === 'consumed') {
+        this.consumedFrames += Math.max(0, data.frames ?? 0)
+        this.drain()
+        return
+      }
+      if (data.type === 'overflow') {
+        // The ring was full and the worklet dropped samples. Treat the whole
+        // ring as in flight so the main thread stops posting until playback
+        // catches up, instead of drifting silently past the audio thread.
+        const rate = this.context?.sampleRate ?? SAMPLE_RATE
+        this.postedFrames = this.consumedFrames + Math.round(rate * MAX_IN_FLIGHT_SECONDS)
+      }
     }
     node.connect(context.destination)
     this.context = context

@@ -154,6 +154,23 @@ export function apply(ctx: Context, rawConfig: unknown): void {
     })
   }
 
+  const disposeWhenUnwatched = (sessionId: string): void => {
+    if ((watchers.get(sessionId)?.size ?? 0) > 0) return
+    const existing = disposeTimers.get(sessionId)
+    if (existing !== undefined) clearTimeout(existing)
+    const pending = setTimeout(() => {
+      disposeTimers.delete(sessionId)
+      if ((watchers.get(sessionId)?.size ?? 0) > 0) return
+      const session = sessions.get(sessionId)
+      if (session === undefined) return
+      void session.dispose()
+      watchers.delete(sessionId)
+      sessions.delete(sessionId)
+    }, EMPTY_WATCH_GRACE_MS)
+    pending.unref?.()
+    disposeTimers.set(sessionId, pending)
+  }
+
   const createSession = (sessionId: string): CompanionSession => {
     const existing = sessions.get(sessionId)
     if (existing !== undefined) return existing
@@ -169,6 +186,9 @@ export function apply(ctx: Context, rawConfig: unknown): void {
       clearTimeout(timer)
       disposeTimers.delete(sessionId)
     }
+    // A control request may create the session before the page opens its
+    // event stream; keep it only as long as somebody is listening.
+    disposeWhenUnwatched(sessionId)
     return created
   }
 
@@ -189,17 +209,7 @@ export function apply(ctx: Context, rawConfig: unknown): void {
     return () => {
       peers?.delete(res)
       session.setWatchers(peers?.size ?? 0)
-      if ((peers?.size ?? 0) === 0) {
-        const pending = setTimeout(() => {
-          disposeTimers.delete(sessionId)
-          if ((watchers.get(sessionId)?.size ?? 0) > 0) return
-          void session.dispose()
-          watchers.delete(sessionId)
-          sessions.delete(sessionId)
-        }, EMPTY_WATCH_GRACE_MS)
-        pending.unref?.()
-        disposeTimers.set(sessionId, pending)
-      }
+      if ((peers?.size ?? 0) === 0) disposeWhenUnwatched(sessionId)
     }
   }
 
@@ -308,8 +318,12 @@ export function apply(ctx: Context, rawConfig: unknown): void {
               writeJson(res, 400, { error: `unknown action: ${action}` })
               return
           }
+          // The client is clearly alive: restart the idle clock so a page that
+          // polls instead of holding an event stream is never reclaimed.
+          disposeWhenUnwatched(sessionId)
           writeJson(res, 200, { ok: true, state: session.state() })
         } catch (error) {
+          disposeWhenUnwatched(sessionId)
           writeJson(res, 500, { ok: false, error: messageOf(error), state: session.state() })
         }
       })()
@@ -331,6 +345,7 @@ export function apply(ctx: Context, rawConfig: unknown): void {
       }
       const sessionId = new URL(req.url ?? STATE_PATH, 'http://localhost').searchParams.get('session') ?? ''
       const session = sessionId === '' ? undefined : sessions.get(sessionId)
+      if (sessionId !== '' && session !== undefined) disposeWhenUnwatched(sessionId)
       writeJson(res, 200, {
         configured: hasSpeech(config),
         voiceReady: hasSpeech(config),

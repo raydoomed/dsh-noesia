@@ -1,6 +1,6 @@
 {
   "name": "dsh-noesia",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "type": "module",
   "description": "Noesia: a floating voice companion in the DSH chat area (Vidu component avatar + DeepSeek TTS).",
   "license": "MIT",
@@ -61,7 +61,9 @@
   },
   "scripts": {
     "build": "tsdown",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-isolation=none \"tests/*.test.ts\"",
+    "check": "npm run typecheck && npm test && npm run build"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "4.1.0",
