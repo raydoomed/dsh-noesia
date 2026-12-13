@@ -34,7 +34,7 @@ dsh plugin --profile web add dsh-noesia
 
 也可以在 DSH 的 **插件 → 添加插件** 里搜索 **dsh-noesia**；在 dshmarket 里搜 **Noesia** 也能找到。
 
-需要 DSH `0.2.2-rc.5` 或更高的 `0.2.x` 版本。
+需要 DSH `0.2.2-rc.5` 及以上：`0.2.x` 与 `0.3.x` 都支持（0.3 起路由鉴权在 web server 层完成，插件侧不再重复 `admit`）。
 
 ## 配置
 

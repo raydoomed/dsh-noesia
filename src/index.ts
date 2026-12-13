@@ -38,9 +38,17 @@ const AVATAR_PNG = fileURLToPath(new URL('../assets/transparent/noesia_transpare
 
 type Rejection = 401 | 403 | undefined
 
-function rejectionOf(ctx: Context, req: IncomingMessage): Rejection {
-  const admission = ctx.connection.admit({ headers: req.headers })
-  return 'rejection' in admission ? admission.rejection : undefined
+function rejectionOf(ctx: Context, req: IncomingMessage, peer?: unknown): Rejection {
+  // 0.3 authenticates the request before invoking the route handler and passes
+  // the admitted peer as the third argument; re-admitting would repeat work and
+  // its request shape is carrier-specific. Keep the 0.2 path for older hosts.
+  if (peer !== undefined) return undefined
+  try {
+    const admission = ctx.connection.admit({ headers: req.headers })
+    return 'rejection' in admission ? admission.rejection : undefined
+  } catch {
+    return 401
+  }
 }
 
 function writeJson(res: ServerResponse, status: number, body: unknown): void {
@@ -213,11 +221,18 @@ export function apply(ctx: Context, rawConfig: unknown): void {
     }
   }
 
-  ctx.effect(() => ctx.webServer.register({
+  // 0.3 hands the admitted peer to the route handler as a third argument; the
+  // 0.2 handler type carries only (req, res), so route registration crosses that
+  // boundary once, in a single place.
+  type RouteHandler = (req: IncomingMessage, res: ServerResponse, peer?: unknown) => void
+  const register = (route: { kind: 'exact' | 'prefix'; path: string; handler: RouteHandler }): (() => void) =>
+    ctx.webServer.register(route as never)
+
+  ctx.effect(() => register({
     kind: 'exact',
     path: EVENTS_PATH,
-    handler: (req, res) => {
-      const rejection = rejectionOf(ctx, req)
+    handler: (req, res, peer) => {
+      const rejection = rejectionOf(ctx, req, peer)
       if (rejection !== undefined) {
         writeRejected(res, rejection)
         return
@@ -264,11 +279,11 @@ export function apply(ctx: Context, rawConfig: unknown): void {
     },
   }))
 
-  ctx.effect(() => ctx.webServer.register({
+  ctx.effect(() => register({
     kind: 'exact',
     path: CONTROL_PATH,
-    handler: (req, res) => {
-      const rejection = rejectionOf(ctx, req)
+    handler: (req, res, peer) => {
+      const rejection = rejectionOf(ctx, req, peer)
       if (rejection !== undefined) {
         writeRejected(res, rejection)
         return
@@ -330,11 +345,11 @@ export function apply(ctx: Context, rawConfig: unknown): void {
     },
   }))
 
-  ctx.effect(() => ctx.webServer.register({
+  ctx.effect(() => register({
     kind: 'exact',
     path: STATE_PATH,
-    handler: (req, res) => {
-      const rejection = rejectionOf(ctx, req)
+    handler: (req, res, peer) => {
+      const rejection = rejectionOf(ctx, req, peer)
       if (rejection !== undefined) {
         writeRejected(res, rejection)
         return
@@ -356,11 +371,11 @@ export function apply(ctx: Context, rawConfig: unknown): void {
     },
   }))
 
-  ctx.effect(() => ctx.webServer.register({
+  ctx.effect(() => register({
     kind: 'prefix',
     path: MEDIA_PREFIX,
-    handler: (req, res) => {
-      const rejection = rejectionOf(ctx, req)
+    handler: (req, res, peer) => {
+      const rejection = rejectionOf(ctx, req, peer)
       if (rejection !== undefined) {
         writeRejected(res, rejection)
         return

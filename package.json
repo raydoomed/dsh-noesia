@@ -1,6 +1,6 @@
 {
   "name": "dsh-noesia",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "type": "module",
   "description": "Noesia: a floating voice companion in the DSH chat area (Vidu component avatar + DeepSeek TTS).",
   "license": "MIT",
@@ -57,7 +57,7 @@
     }
   },
   "engines": {
-    "dsh": ">=0.2.2-rc.5 <0.3.0"
+    "dsh": ">=0.2.2-rc.5 <0.4.0"
   },
   "scripts": {
     "build": "tsdown",
