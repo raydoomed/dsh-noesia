@@ -4,23 +4,17 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 
 export type RequireFile = () => Promise<{ path: string; size: number } | undefined>
 
-interface CachedFile {
+interface ResolvedFile {
   readonly path: string
   readonly size: number
 }
 
-const fileCache = new Map<string, CachedFile>()
-
-async function resolveFile(url: URL, requireFile: RequireFile): Promise<CachedFile | undefined> {
-  const cached = fileCache.get(url.href)
-  if (cached !== undefined) return cached
+async function resolveFile(requireFile: RequireFile): Promise<ResolvedFile | undefined> {
   const resolved = await requireFile()
   if (resolved === undefined) return undefined
   const info = await stat(resolved.path)
   if (!info.isFile()) return undefined
-  const entry = { path: resolved.path, size: info.size }
-  fileCache.set(url.href, entry)
-  return entry
+  return { path: resolved.path, size: info.size }
 }
 
 function parseRange(header: string | undefined, size: number): { start: number; end: number } | undefined {
@@ -53,8 +47,7 @@ export async function serveFile(
     res.end('method not allowed\n')
     return
   }
-  const url = new URL(req.url ?? '/', 'http://localhost')
-  const file = await resolveFile(url, requireFile)
+  const file = await resolveFile(requireFile)
   if (file === undefined) {
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
     res.end('not found\n')

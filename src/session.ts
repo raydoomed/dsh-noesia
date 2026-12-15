@@ -86,6 +86,10 @@ function waitFor(ms: number, signal: AbortSignal): Promise<void> {
 export type StatePublisher = (state: CompanionState) => void
 
 export class CompanionSession {
+  private readonly config: CompanionConfig
+  private readonly sessionId: string
+  private readonly publish: StatePublisher
+  private readonly publishPcm: PcmPublisher | undefined
   private phase: CompanionPhase = 'idle'
   private enabled = false
   private mode: CompanionMode = 'vidu'
@@ -106,12 +110,12 @@ export class CompanionSession {
   private queue: Job[] = []
   private pendingUserText: string | undefined
 
-  constructor(
-    private readonly config: CompanionConfig,
-    private readonly sessionId: string,
-    private readonly publish: StatePublisher,
-    private readonly publishPcm?: PcmPublisher,
-  ) {}
+  constructor(config: CompanionConfig, sessionId: string, publish: StatePublisher, publishPcm?: PcmPublisher) {
+    this.config = config
+    this.sessionId = sessionId
+    this.publish = publish
+    this.publishPcm = publishPcm
+  }
 
   get voiceReady(): boolean {
     return hasSpeech(this.config)
@@ -194,6 +198,13 @@ export class CompanionSession {
     this.thinking = false
     if (mode === 'voice') {
       // No Vidu session is created in this mode: only the host TTS stream is used.
+      // A Vidu stream left over from another mode must not keep billing.
+      if (this.stream !== undefined) {
+        const stream = this.stream
+        this.stream = undefined
+        this.liveId = undefined
+        stream.hangup()
+      }
       this.rtc = null
       this.phase = 'live'
       this.publish(this.state())
@@ -203,7 +214,16 @@ export class CompanionSession {
       await this.ensureLive()
       this.publish(this.state())
     } catch (error) {
-      if (isAbort(error)) return
+      if (isAbort(error)) {
+        // A connect timeout aborts ensureLive; without this the UI would stay
+        // on "connecting" until the user hangs up manually.
+        if (this.phase === 'connecting') {
+          this.phase = 'idle'
+          this.enabled = false
+          this.publish(this.state())
+        }
+        return
+      }
       this.enabled = false
       this.phase = 'idle'
       this.error = messageOf(error).slice(0, 300)
@@ -368,6 +388,12 @@ export class CompanionSession {
       if (abort.signal.aborted) {
         stream.close()
         throw abortError()
+      }
+      // prime() is a no-op once the socket closed, so check readiness before
+      // claiming a live session.
+      if (!stream.isReady) {
+        stream.close()
+        throw new Error('Vidu stream closed during connect')
       }
       stream.startSilence()
       stream.resetBaseline()

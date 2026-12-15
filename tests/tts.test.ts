@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { chunkForSpeech, sanitizeForSpeech, truncateForSpeech } from '../src/tts.ts'
+import { chunkForSpeech, sanitizeForSpeech, streamSynthesize, truncateForSpeech } from '../src/tts.ts'
+import type { TtsRequest } from '../src/tts.ts'
+import { wav } from './support.ts'
 
 const TABLE = [
   '下面是统计结果：',
@@ -70,4 +72,49 @@ test('truncate prefers the last sentence break over a hard cut', () => {
 
 test('truncate hard-cuts only when no sentence break exists', () => {
   assert.equal(truncateForSpeech('一二三四五六七八九十', 6), '一二三四五六')
+})
+
+function streamOf(chunks: Uint8Array[]): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(chunk)
+      controller.close()
+    },
+  })
+}
+
+function request(): TtsRequest {
+  return {
+    apiKey: 'sk-test',
+    text: '你好',
+    voiceId: 'stella',
+    url: 'https://example.invalid/tts',
+    signal: new AbortController().signal,
+  }
+}
+
+async function synthesize(chunks: Uint8Array[]): Promise<number[]> {
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = (async () => new Response(streamOf(chunks), { status: 200 })) as typeof fetch
+  try {
+    const heard: number[] = []
+    await streamSynthesize(request(), (pcm) => { heard.push(...pcm) })
+    return heard
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+}
+
+test('streaming TTS normalizes a WAV body instead of playing its header', async () => {
+  const payload = [0, 1, 2, 3, 4, 5]
+  const body = wav(payload)
+  // Odd chunk boundaries: format probing and sample carry both see splits.
+  const heard = await synthesize([body.subarray(0, 5), body.subarray(5, 17), body.subarray(17)])
+  assert.deepEqual(heard, payload)
+})
+
+test('streaming TTS keeps raw PCM and carries a half sample', async () => {
+  const raw = new Uint8Array([1, 2, 3, 4, 5])
+  const heard = await synthesize([raw.subarray(0, 3), raw.subarray(3)])
+  assert.deepEqual(heard, [1, 2, 3, 4])
 })

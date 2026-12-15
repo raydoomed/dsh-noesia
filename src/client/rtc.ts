@@ -44,8 +44,27 @@ function loadArtiSdk(): Promise<void> {
   sdkPromise = new Promise<void>((resolve, reject) => {
     const existing = document.querySelector<HTMLScriptElement>('script[data-noesia-artc]')
     if (existing !== null) {
-      existing.addEventListener('load', () => { resolve() }, { once: true })
-      existing.addEventListener('error', () => { reject(new Error('ARTC SDK failed to load')) }, { once: true })
+      // A previous attempt may have left a failed tag behind: without the
+      // timeout and cleanup below, retrying would wait for events that never
+      // fire again.
+      const timer = setTimeout(() => {
+        existing.remove()
+        reject(new Error('ARTC SDK load timeout'))
+      }, 12_000)
+      existing.addEventListener('load', () => {
+        clearTimeout(timer)
+        if (window.AliRtcEngine === undefined) {
+          existing.remove()
+          reject(new Error('ARTC SDK loaded without window.AliRtcEngine'))
+          return
+        }
+        resolve()
+      }, { once: true })
+      existing.addEventListener('error', () => {
+        clearTimeout(timer)
+        existing.remove()
+        reject(new Error('ARTC SDK failed to load'))
+      }, { once: true })
       return
     }
     const script = document.createElement('script')

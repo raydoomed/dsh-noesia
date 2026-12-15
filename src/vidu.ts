@@ -165,6 +165,9 @@ function delay(ms: number): Promise<void> {
 }
 
 export class ViduStream {
+  private readonly live: LiveSession
+  private readonly apiHost: string
+  private readonly hooks: StreamHooks
   private socket: WebSocket | undefined
   private ready = false
   private closed = false
@@ -184,11 +187,11 @@ export class ViduStream {
   private initReject: ((error: Error) => void) | undefined
   private readonly connId = randomUUID().replaceAll('-', '')
 
-  constructor(
-    private readonly live: LiveSession,
-    private readonly apiHost: string,
-    private readonly hooks: StreamHooks,
-  ) {}
+  constructor(live: LiveSession, apiHost: string, hooks: StreamHooks) {
+    this.live = live
+    this.apiHost = apiHost
+    this.hooks = hooks
+  }
 
   async open(signal: AbortSignal): Promise<void> {
     const wsBase = this.apiHost.replace(/^http/, 'ws')
@@ -458,7 +461,7 @@ export class ViduStream {
     }
   }
 
-  private takeSpeechFrame(): Uint8Array | null {
+  private takeSpeechFrame(): Uint8Array<ArrayBuffer> | null {
     if (this.speechBytes === 0) return null
     const frame = new Uint8Array(FRAME_BYTES)
     let filled = 0
@@ -534,7 +537,7 @@ export class ViduStream {
     }
   }
 
-  private sendBinary(frame: Uint8Array): void {
+  private sendBinary(frame: Uint8Array<ArrayBuffer>): void {
     if (this.closed) return
     try {
       this.socket?.send(frame)

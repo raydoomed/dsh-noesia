@@ -409,7 +409,6 @@ export function apply(ctx: Context, rawConfig: unknown): void {
       const text = textOfEvent(event)
       const current = sessions.get(session.id)
       if (text !== '') current?.userSaid(text)
-      else current?.interrupt()
       return
     }
     if (event.type !== 'assistant/message') return

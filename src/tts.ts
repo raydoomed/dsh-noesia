@@ -1,4 +1,4 @@
-import { pcmFromAudioResponse } from './wav.ts'
+import { isWav, pcmFromAudioResponse } from './wav.ts'
 
 export interface TtsRequest {
   readonly apiKey: string
@@ -97,11 +97,12 @@ export async function streamSynthesize(request: TtsRequest, onPcm: (pcm: Uint8Ar
   const reader = response.body.getReader()
   let carry: Uint8Array = new Uint8Array(0)
   let total = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    if (value === undefined || value.byteLength === 0) continue
-    const merged = mergeBytes(carry, value)
+  // Hold the first bytes until the payload is known to be raw PCM or WAV: a WAV
+  // body must be normalized as a whole, while raw PCM keeps streaming.
+  let pending: Uint8Array = new Uint8Array(0)
+  let formatKnown = false
+  const emitPcm = (chunk: Uint8Array): void => {
+    const merged = mergeBytes(carry, chunk)
     const even = merged.byteLength - (merged.byteLength % 2)
     if (even > 0) {
       onPcm(merged.subarray(0, even))
@@ -109,6 +110,32 @@ export async function streamSynthesize(request: TtsRequest, onPcm: (pcm: Uint8Ar
     }
     carry = merged.subarray(even)
   }
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (value === undefined || value.byteLength === 0) continue
+    if (formatKnown) {
+      emitPcm(value)
+      continue
+    }
+    pending = mergeBytes(pending, value)
+    if (pending.byteLength < 12) continue
+    formatKnown = true
+    if (isWav(pending)) {
+      let all = pending
+      for (;;) {
+        const rest = await reader.read()
+        if (rest.done) break
+        if (rest.value !== undefined && rest.value.byteLength > 0) all = mergeBytes(all, rest.value)
+      }
+      const pcm = pcmFromAudioResponse(all)
+      if (pcm.byteLength > 0) onPcm(pcm)
+      return
+    }
+    emitPcm(pending)
+    pending = new Uint8Array(0)
+  }
+  if (!formatKnown && pending.byteLength > 0) emitPcm(pending)
   if (total === 0 && carry.byteLength === 0) throw new Error('DeepSeek TTS returned empty audio')
 }
 

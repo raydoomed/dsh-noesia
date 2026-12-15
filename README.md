@@ -19,7 +19,6 @@ DSH Web 插件：在会话聊天区顶部悬浮 Noesia 数字人。原生聊天�
   - **Vidu 数字人**：建立 Vidu 会话，助手回复由 DeepSeek TTS 朗读，并由 Vidu 驱动口型；
   - **语音**：只用 DeepSeek TTS 播放声音，不建立 Vidu 会话，不产生 Vidu 费用。
 - 右侧按钮：接通、挂断、收起。挂断后回到纯立绘待机；要换模式，先挂断再重新接通。
-- 向下滚动聊天会自动收起成右上角小头像；点小头像展开。
 - 未配置 DeepSeek Key 时接通按钮不可用；只配置了 DeepSeek Key 时只能选语音模式。
 
 输入框和语音识别是 DSH 原生的：麦克风由 `@deepseek-ai/dsh-experimental-voice-input-bundle` 提供，转写写进原生草稿。本插件不注册 `ctx.speechToText`、不调用 `getUserMedia`、不画聊天区和输入框。
@@ -94,7 +93,8 @@ DeepSeek Key 缺失时不能接通；Vidu Key 缺失时仍可使用语音模式�
   插件停用/页面关闭会挂断，避免继续计费。
 - **网络接口**：SSE `/noesia/events?session=...` 推状态和语音片段；
   `POST /noesia/control` 控制；`/noesia/media/...` 提供待机视频和形象图；
-  `/noesia/events` 里的 `pcm` 事件提供流式语音。全部经 `ctx.connection.admit` 鉴权。
+  `/noesia/events` 里的 `pcm` 事件提供流式语音。鉴权随 DSH 版本：0.2 由插件经
+  `ctx.connection.admit` 校验；0.3 起由 DSH web server 统一完成，插件不重复校验。
 
 ## 许可
 
