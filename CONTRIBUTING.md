@@ -29,6 +29,7 @@ npm publish                              # 需要 2FA
 git commit -am "chore: release x.y.z"
 git tag vx.y.z && git push --follow-tags
 gh release create vx.y.z --generate-notes   # 附上 npm pack 产物作为存档
+# 最后一步：对齐市场条目 tarball 行并提 PR（见「dshmarket 收录」）
 ```
 
 npm 侧：
@@ -40,7 +41,7 @@ npm 侧：
 GitHub 侧：
 
 - tag 与 Release 作为归档，附件是 `npm pack` 生成的 tgz，供不想走 npm 的人手动下载。
-- 市场条目**不需要** `tarball:` 字段。它是给“无法从源码安装、也不发 npm”的插件用的回退；已发布 npm 的条目再留一条 tarball，只会多出一条会随版本过期的安装命令。
+- 市场条目的 `tarball:` 行是发布步骤的一部分，必须随版本对齐到新的 Release 资产地址（见下节）。发版不完整 = 条目还指向旧版本。
 
 ## dshmarket 收录
 
@@ -54,8 +55,10 @@ description:
   en: ...
   zh: ...
 icon: https://raw.githubusercontent.com/raydoomed/dsh-noesia/main/icon.png
+tarball: https://github.com/raydoomed/dsh-noesia/releases/download/vx.y.z/dsh-noesia-x.y.z.tgz
 ```
 
 - npm 映射由市场从 registry 自动采集，条目里**没有** npm 字段可填，手写 `npm:` 会被校验拒绝。
 - 卡片的版本号与下载量在探针收录后自动出现；探针每日运行，最长约 24 小时。
+- `tarball:` 行探针不管，每次发版手动改成新版本 Release 资产地址并提 PR（只改这一行，别整文件重写，中文 YAML 容易被编码搞坏）。
 - 只能改自己那一行；市场 README 是生成物，不要手工编辑。
